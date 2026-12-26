@@ -85,7 +85,8 @@ kjøring når `probeNow` er `true`, og lagres i `app_kv` «notam_probe».
 ```json
 { "use": "test", "test": { "token": "https://notam.example.invalid/auth/token", "api": "https://notam.example.invalid/api" },
   "prod": { "token": "…", "api": "…" }, "firs": ["ENOR", "ESAA", "EFIN"], "locations": ["ENEV"],
-  "points": [{ "lat": 68.8, "lon": 16.5, "nm": 50 }], "probeNow": true, "sync": true, "show": false, "prefixes": ["EN", "ES", "EF"] }
+  "points": [{ "lat": 68.8, "lon": 16.5, "nm": 50 }], "probeNow": true, "sync": true, "show": false, "prefixes": ["EN", "ES", "EF"],
+  "credit": { "label": "…", "href": "https://…" }, "notice": "…" }
 ```
 
 Hentingen (`src/notams.js`, hvert 5. minutt når `sync` er `true`):

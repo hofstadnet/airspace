@@ -6,7 +6,7 @@ import { ensureSchema, putKv, getKv } from '../../src/store.js';
 import { sync, notams, scanArrayObjects, fromFeature, wanted } from '../../src/notams.js';
 
 const API = 'https://notam.example.invalid/api';
-const CFG = { use: 'prod', sync: true, show: true, prod: { token: 'https://notam.example.invalid/auth/token', api: API }, test: { token: 'https://notam.example.invalid/auth/token', api: API }, prefixes: ['XX'] };
+const CFG = { use: 'prod', sync: true, show: true, credit: { label: 'Prøvekilden', href: 'https://kilde.example.invalid/' }, notice: 'Prøvemerknad.', prod: { token: 'https://notam.example.invalid/auth/token', api: API }, test: { token: 'https://notam.example.invalid/auth/token', api: API }, prefixes: ['XX'] };
 const H = 3600e3, NOW = Date.UTC(2026, 11, 26, 12);
 const iso = (t) => new Date(t).toISOString();
 const feat = (id, loc, extra = {}, fir = loc.slice(0, 2) + 'AA') => ({ type: 'Feature', properties: { coreNOTAMData: { notam: { id, number: '01/001', affectedFir: fir, icaoLocation: loc, effectiveStart: iso(NOW - H), effectiveEnd: iso(NOW + 24 * H), lastUpdated: iso(NOW - H), text: 'OPPDIKTET {} "[x]"', ...extra }, notamTranslation: [{ type: 'ICAO', formattedText: 'A) ' + loc }] } }, geometry: { type: 'GeometryCollection', geometries: [{ type: 'Point', coordinates: [10, 60] }] } });
@@ -65,6 +65,7 @@ test('full henting fra en pakket fil, så endringer med overlapp, og utløpte og
   assert.equal(q.available, true);
   assert.deepEqual(q.notams.map((x) => x.id).sort(), ['n1', 'n2'], 'n4 er utløpt');
   assert.equal(q.stale, false);
+  assert.deepEqual([q.credit, q.notice], [{ label: 'Prøvekilden', href: 'https://kilde.example.invalid/' }, 'Prøvemerknad.']);
 
   const g = fetcher({ delta: [feat('n5', 'XXEE'), feat('n2', 'XXBB', { cancelationDate: iso(NOW) }), feat('n6', 'YYZZ')] });
   const d = await sync(env, { now: NOW + 5 * 60e3, fetcher: g });

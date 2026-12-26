@@ -60,7 +60,7 @@
       "args": [
         "{ bbox?: [vest, sør, øst, nord], locations?: [ICAO], firs?: [ICAO] }"
       ],
-      "returns": "{ ok, available, reason?, updatedAt, stale, lastError, truncated?, notams: [notam] }. available er false (med reason) til NOTAM er hentet fra produksjon og slått på: da skal siden si at NOTAM mangler, aldri at det ikke finnes noen. stale: over 30 minutter siden siste oppdatering."
+      "returns": "{ ok, available, reason?, updatedAt, stale, lastError, credit: { label, href } | null, notice, truncated?, notams: [notam] }. available er false (med reason) til NOTAM er hentet fra produksjon og slått på: da skal siden si at NOTAM mangler, aldri at det ikke finnes noen. stale: over 30 minutter siden siste oppdatering."
     }
   },
   "notam": {
