@@ -83,8 +83,10 @@ export function fromControl(c, country, n) {
 
 // Sammenligner sonene i ett land med kontrollkilden. Merker sonene (z.check), bruker den laveste nedre grensen når
 // kildene er uenige, og gir et sammendrag. Med addMissing gir den også sonene som bare finnes i kontrollkilden
-// (sum.added, lagres ikke i sammendraget).
-export function compare(zones, control, { addMissing = false, country = '' } = {}) {
+// (sum.added, lagres ikke i sammendraget). verified er klasser vi har sjekket selv i AIP ([{ name, cls }], fra oppsettet
+// for kontrollkilden): stemmer klassen vår med den, er det ikke noe å varsle om.
+export function compare(zones, control, { addMissing = false, country = '', verified = [] } = {}) {
+  const ok = new Map((Array.isArray(verified) ? verified : []).filter((v) => v && typeof v.name === 'string').map((v) => [v.name, v.cls]));
   const sum = { compared: 0, agree: 0, differs: [], unmatched: 0, onlyControl: [] };
   const stems = new Set();
   for (const z of zones) {
@@ -107,7 +109,7 @@ export function compare(zones, control, { addMissing = false, country = '' } = {
       if (!z.loGnd && other < z.lo) { z.check.was = z.lo; z.lo = other; z.lower = msl(other); }
       continue;
     }
-    if (CONTROLLED.has(z.type) && z.cls && !loHit.some((c) => !c.cls || c.cls === z.cls)) {
+    if (CONTROLLED.has(z.type) && z.cls && !loHit.some((c) => !c.cls || c.cls === z.cls) && ok.get(z.name) !== z.cls) {
       z.check = { about: 'cls', other: loHit[0].cls };
       sum.differs.push({ name: z.name, about: 'cls', ours: z.cls, other: loHit[0].cls });
       continue;

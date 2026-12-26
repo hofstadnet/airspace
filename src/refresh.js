@@ -53,7 +53,7 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
       if (before && zones.length < before * MIN_SHARE) throw new SourceError(`bare ${zones.length} soner (sist ${before})`);
       let all = zones;
       if (control && ctrlFor.has(c)) {
-        const { added, ...sum } = compare(zones, control, { addMissing: ctrlCfg.addMissing === true, country: c });
+        const { added, ...sum } = compare(zones, control, { addMissing: ctrlCfg.addMissing === true, country: c, verified: ctrlCfg.verified });
         checks[c] = { at: now, ...sum, added: added?.length || 0 };
         if (added?.length) all = zones.concat(added);
       }

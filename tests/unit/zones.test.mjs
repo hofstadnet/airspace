@@ -71,3 +71,17 @@ test('uenighet om nedre grense gir den laveste, og typen for soner fra kontrollk
   assert.equal(typeOf({ name: 'Oppdiktet TMA', kind: 'C' }), 'TMA');
   assert.equal(typeOf({ name: 'Oppdiktet', kind: 'Luftsport' }), 'ASRA');
 });
+
+test('klasse som er sjekket i AIP (verified), gir ingen advarsel når vår klasse stemmer', async () => {
+  const { compare } = await import('../../src/check.js');
+  const poly = [[16, 68], [16.2, 68], [16.2, 68.2], [16, 68.2]], bb = [16, 68, 16.2, 68.2];
+  const zone = () => [{ name: 'Testby TMA', type: 'TMA', cls: 'D', lo: 1500, loGnd: false, poly, bb }];
+  const ctl = [{ name: 'Testby TMA', stem: 'testby tma', cls: 'C', lo: 1500, poly, bb }];
+  const a = zone(); compare(a, ctl);
+  assert.deepEqual(a[0].check, { about: 'cls', other: 'C' });
+  const b = zone(); const sum = compare(b, ctl, { verified: [{ name: 'Testby TMA', cls: 'D' }] });
+  assert.equal(b[0].check, undefined);
+  assert.equal(sum.agree, 1);
+  const c = zone(); compare(c, ctl, { verified: [{ name: 'Testby TMA', cls: 'E' }] });
+  assert.equal(c[0].check.about, 'cls', 'sjekket klasse som ikke stemmer med vår, varsles fortsatt');
+});
