@@ -82,7 +82,11 @@ if ($Replace -or $have -notcontains 'CLOUDFLARE_DEPLOY_TOKEN') {
   if (-not $boot) { throw 'Oppstartstokenet kan ikke være tomt.' }
   $api = 'https://api.cloudflare.com/client/v4'
   $h = @{ Authorization = "Bearer $boot" }
+  # Hvert steg sier hva som feilet, så det er lett å se om det er oppstartstokenet eller det nye tokenet
+  $step = 'sjekke oppstartstokenet (er det et kontotoken med Account API Tokens Edit, for riktig konto?)'
   try {
+    $null = Invoke-RestMethod -Uri "$api/accounts/$account/tokens/verify" -Headers $h
+    $step = 'lese rettighetene'
     $groups = @((Invoke-RestMethod -Uri "$api/accounts/$account/tokens/permission_groups" -Headers $h).result)
     $pick = { param($n) $g = @($groups | Where-Object { $_.name -eq $n -and @($_.scopes) -contains 'com.cloudflare.api.account' }); if (-not $g) { throw "Fant ikke rettigheten $n." }; @{ id = $g[0].id } }
     $body = @{
@@ -90,15 +94,23 @@ if ($Replace -or $have -notcontains 'CLOUDFLARE_DEPLOY_TOKEN') {
       expires_on = (Get-Date).ToUniversalTime().AddDays(180).ToString('yyyy-MM-ddTHH:mm:ssZ')
       policies = @(@{ effect = 'allow'; resources = @{ "com.cloudflare.api.account.$account" = '*' }; permission_groups = @((& $pick 'Workers Scripts Write'), (& $pick 'D1 Write')) })
     }
+    $step = 'finne gamle airspace-deploy'
     $old = @((Invoke-RestMethod -Uri "$api/accounts/$account/tokens?per_page=50" -Headers $h).result | Where-Object { $_.name -eq 'airspace-deploy' })
+    $step = 'lage airspace-deploy'
     $made = (Invoke-RestMethod -Method POST -Uri "$api/accounts/$account/tokens" -Headers $h -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 8 -Compress)))).result
-    Start-Sleep -Seconds 3
-    $null = Invoke-RestMethod -Uri "$api/accounts/$account/d1/database" -Headers @{ Authorization = "Bearer $($made.value)" }
+    # Et nytt token kan bruke litt tid før det virker overalt i Cloudflare: prøv i opptil ett minutt
+    $step = 'prøve det nye tokenet'
+    for ($i = 1; ; $i++) {
+      Start-Sleep -Seconds 5
+      try { $null = Invoke-RestMethod -Uri "$api/accounts/$account/d1/database" -Headers @{ Authorization = "Bearer $($made.value)" }; break }
+      catch { if ($i -ge 12) { throw } }
+    }
     Set-EnvSecret 'CLOUDFLARE_DEPLOY_TOKEN' $made.value
+    $step = 'slette gamle airspace-deploy'
     foreach ($o in $old) { if ($o.id -ne $made.id) { $null = Invoke-RestMethod -Method DELETE -Uri "$api/accounts/$account/tokens/$($o.id)" -Headers $h; Write-Host '  Slettet det gamle airspace-deploy.' } }
     $made = $null
   } catch {
-    throw "Cloudflare svarte med feil: $($_.ErrorDetails.Message) $($_.Exception.Message)"
+    throw "Cloudflare svarte med feil da skriptet skulle $step`: $($_.ErrorDetails.Message) $($_.Exception.Message)"
   } finally { $boot = $null }
   Write-Host 'Tokenet er laget. Du kan slette airspace-bootstrap i Cloudflare nå.'
 } else { Write-Host 'CLOUDFLARE_DEPLOY_TOKEN finnes, hopper over.' }
