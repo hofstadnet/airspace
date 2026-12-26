@@ -8,6 +8,8 @@ const PAGE_MAX = 25, TIMEOUT = 30000;
 const FORMATS = { 'enum-list': fromEnumList };
 
 export class SourceError extends Error {}
+// Landet har flere sider enn det er igjen av budsjettet i denne kjøringen: det hentes helt ved neste kjøring i stedet
+export class DeferError extends Error { constructor(total) { super(`trenger ${total} sider`); this.total = total; } }
 
 export function checkConfig(cfg) {
   if (!cfg || typeof cfg !== 'object') throw new SourceError('kilden er ikke satt opp');
@@ -27,8 +29,9 @@ export function checkConfig(cfg) {
   };
 }
 
-// Alle sonene i ett land, side for side. Kaster ved første feil, så et halvt land aldri erstatter et helt.
-export async function fetchCountry(cfg, key, country, { fetcher = fetch } = {}) {
+// Alle sonene i ett land, side for side. Kaster ved første feil, så et halvt land aldri erstatter et helt. Har landet
+// flere sider enn maxPages, kastes DeferError etter første side, så landet aldri hentes halvt.
+export async function fetchCountry(cfg, key, country, { fetcher = fetch, maxPages = PAGE_MAX } = {}) {
   const c = checkConfig(cfg), parse = FORMATS[c.format], zones = [];
   let skipped = 0;
   for (let page = 1; page <= PAGE_MAX; page++) {
@@ -46,6 +49,8 @@ export async function fetchCountry(cfg, key, country, { fetcher = fetch } = {}) 
     if (!items) throw new SourceError('svaret har ingen liste');
     for (const a of items) { const z = parse(a); if (z) zones.push(z); else skipped++; }
     const total = Number(j.totalPages) || 1;
+    if (page === 1 && total > PAGE_MAX) throw new SourceError('for mange sider');
+    if (page === 1 && total > maxPages) throw new DeferError(total);
     if (page >= total || !items.length) return { zones, skipped, pages: page };
   }
   throw new SourceError('for mange sider');

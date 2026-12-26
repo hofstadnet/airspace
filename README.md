@@ -22,6 +22,8 @@ kontrollkilden ─────────────────────�
 - **Kontrollen:** soner der kildene er uenige, merkes (`check`), og den laveste nedre grensen gjelder. Soner som bare
   finnes i kontrollkilden, kan tas med som ubekreftede (`addMissing`, av og på i D1).
 - **Kontrakten** for RPC-en: [contracts/rpc/AirspaceApi.json](contracts/rpc/AirspaceApi.json).
+- **Dekningen** står i hvert svar (`coverage`: full, partial, unknown eller none, og `truncated` og `old`). Sidene sier
+  «ingen soner» bare ved `full`.
 - **Når tjenesten er nede**, viser sidene det siste de hentet, med tidspunktet (`at`).
 
 ## Kom i gang

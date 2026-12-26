@@ -1,8 +1,9 @@
 // Hentingen hver time: landene i oppsettet. «countries» hentes når de er over 20 timer gamle, «more» når de er over
 // 7 dager gamle, eldste først, og aldri flere sider enn pagesPerRun per kjøring (grensen for kall per kjøring i
-// Workers). Kontrollen mot den andre kilden gjøres for landene den dekker. En feil i ett land rører ikke det som er
+// Workers). Et land som trenger flere sider enn det er igjen, hentes helt ved neste kjøring, så det aldri byttes
+// halvt. Kontrollen mot den andre kilden gjøres for landene den dekker. En feil i ett land rører ikke det som er
 // lagret for landet, og landet prøves tidligst igjen etter 6 timer. Et svar med mye færre soner enn sist lagres ikke.
-import { checkConfig, fetchCountry, SourceError } from './fetch.js';
+import { checkConfig, fetchCountry, SourceError, DeferError } from './fetch.js';
 import { fetchControl, compare } from './check.js';
 import { getKv, putKv, current, replaceCountry } from './store.js';
 
@@ -44,7 +45,8 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
   for (const c of queue) {
     if (pages >= cfg.pagesPerRun) { result.left++; continue; }
     try {
-      const got = await fetchCountry(raw, env.SOURCE_KEY, c, { fetcher });
+      // Landet første i køen får hele budsjettet, de neste bare det som er igjen
+      const got = await fetchCountry(raw, env.SOURCE_KEY, c, { fetcher, maxPages: pages ? cfg.pagesPerRun - pages : Math.max(cfg.pagesPerRun, 25) });
       pages += got.pages || 1;
       const { zones, skipped } = got;
       const before = cur[c]?.n || 0;
@@ -60,6 +62,7 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
       result.countries[c] = { ok: true, n: saved.n, skipped };
     } catch (e) {
       pages++;
+      if (e instanceof DeferError) { result.left++; continue; }
       result.ok = false;
       const error = e instanceof SourceError ? e.message : (e?.name || 'Error');
       failed[c] = { at: now, error };
