@@ -11,10 +11,13 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS zones_area ON zones (x0, x1, y0, y1)',
 ];
 // Én gang per database og isolat
-const ready = new WeakMap();
+// Bare at oppsettet er ferdig huskes, ikke selve løftet: et løfte som deles mellom forespørsler, kan henge etter en kald
+// start og la alle senere kall i isolatet vente.
+const done = new WeakSet();
 export async function ensureSchema(db) {
-  if (!ready.has(db)) ready.set(db, db.batch(SCHEMA.map((s) => db.prepare(s))).catch((e) => { ready.delete(db); throw e; }));
-  return ready.get(db);
+  if (done.has(db)) return;
+  await db.batch(SCHEMA.map((s) => db.prepare(s)));
+  done.add(db);
 }
 
 export async function getKv(db, k) {
