@@ -112,14 +112,16 @@ jobs:
           node -e 'const f="wrangler.jsonc",fs=require("fs");const s=fs.readFileSync(f,"utf8");const t=s.replace("\"database_name\": \"hofstadnet-airspace\" }","\"database_name\": \"hofstadnet-airspace\", \"database_id\": \""+process.argv[1]+"\" }");if(t===s)process.exit(1);fs.writeFileSync(f,t)' "$db"
           echo "Databasen er klar."
 
-      # Nøkkelen legges inn i samme versjon som koden, fra miljøet hver gang. Den sendes på stdin, aldri som argument
+      # Nøklene (SOURCE_KEY, og NOTAM_KEY_TEST og NOTAM_KEY_PROD for NOTAM) legges inn i samme versjon som koden, fra miljøet hver gang. Den sendes på stdin, aldri som argument
       # eller fil, og skrives aldri til logg. Mangler den, beholder Workeren den den har.
       - name: Publiser
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           SOURCE_KEY: ${{ secrets.SOURCE_KEY }}
+          NOTAM_KEY_TEST: ${{ secrets.NOTAM_KEY_TEST }}
+          NOTAM_KEY_PROD: ${{ secrets.NOTAM_KEY_PROD }}
         run: |
           set -o pipefail
-          node -e 'const k=process.env.SOURCE_KEY; process.stdout.write(JSON.stringify(k?{SOURCE_KEY:k}:{}))' \
+          node -e 'const e=process.env,o={};for(const k of ["SOURCE_KEY","NOTAM_KEY_TEST","NOTAM_KEY_PROD"])if(e[k])o[k]=e[k];process.stdout.write(JSON.stringify(o))' \
             | npx wrangler deploy worker-bundle/index.js --no-bundle --secrets-file /dev/stdin

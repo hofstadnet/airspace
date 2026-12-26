@@ -71,6 +71,13 @@ Hentingen kjører hver time. Et land som feiler, prøves igjen tidligst etter 6 
 den startes med en gang ved å publisere på nytt (Actions → Build → Run workflow) og vente på neste kjøring, eller
 lokalt med `curl "http://localhost:4344/__scheduled"` under `npm run dev`.
 
+## NOTAM (under arbeid)
+
+NOTAM blir en egen del av tjenesten. Nøklene lagres med `scripts/notam-keys.ps1 -Env test` (eller `-Env prod`) som
+hemmeligheten `NOTAM_KEY_TEST` eller `NOTAM_KEY_PROD` i miljøet `production`, på formen `KEY:SECRET`, og sendes til
+Workeren ved hver publisering. Adressene og hvilket miljø som brukes, står i `app_kv` «notam», aldri i repoet. NOTAM
+fra testmiljøet vises aldri som ekte NOTAM i sidene.
+
 ## Når noe er galt
 
 - `info()` over RPC-en (eller `/v1/info`) viser når hvert land sist ble hentet, land som feilet (`failed`), siste kjøring og sammendraget fra
