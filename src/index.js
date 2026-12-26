@@ -1,7 +1,6 @@
 // Den felles luftromstjenesten for hofstad.net (Worker hofstadnet-airspace).
 //
-// - scheduled: hver 6. time sjekkes det om sonene er over 20 timer gamle. Da hentes alle landene i oppsettet på nytt
-//   (src/refresh.js), kontrolleres mot den andre kilden (src/check.js) og lagres i D1 (src/store.js).
+// - scheduled: hver time hentes landene som er for gamle, se src/refresh.js.
 // - AirspaceApi: RPC for Flylogg og Været over service binding (src/api.js, contracts/rpc/AirspaceApi.json).
 // - fetch: det samme over nettet med token (src/http.js), for sider utenfor kontoen. Workeren har ingen adresse før
 //   routes legges inn i wrangler.jsonc.

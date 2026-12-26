@@ -2,17 +2,17 @@
 
 Den felles luftromstjenesten for hofstad.net. Workeren `hofstadnet-airspace` henter luftrommet (CTR, TMA, CTA,
 restriksjons- og fareområder, militære øvingsområder, TIZ og luftsportsområder) for landene i oppsettet én gang i
-døgnet, kontrollerer det mot en annen kilde og gir det til Flylogg og Været. Alle sidene viser derfor det samme
+døgnet for Norden og én gang i uka for resten av verden, kontrollerer det mot en annen kilde og gir det til Flylogg og Været. Alle sidene viser derfor det samme
 luftrommet, og nøkkelen og hentingen ligger bare her ([beslutning 0001](docs/decisions/0001-felles-luftromstjeneste.md)).
 
 ```
-kilden ──(én gang i døgnet, nøkkel)──► hofstadnet-airspace ──► D1 (sonene, oppsettet)
-kontrollkilden ──────────────────────►        │
-                                               ├── RPC AirspaceApi ──► Flylogg (flights), Været (wx)
-                                               └── /v1/ med token ───► sider utenfor kontoen (av til den får adresse)
+kilden ──(Norden daglig, ellers ukentlig, nøkkel)──► hofstadnet-airspace ──► D1 (sonene, oppsettet)
+kontrollkilden ────────────────────────────────────►        │
+                                                            ├── RPC AirspaceApi ──► Flylogg (flights), Været (wx)
+                                                            └── /v1/ med token ───► sider utenfor kontoen
 ```
 
-- **Hva som sendes ut:** ingenting om brukerne. Hentingen er den samme hver natt, og oppslagene fra sidene går over
+- **Hva som sendes ut:** ingenting om brukerne. Hentingen er den samme uansett hvem som bruker tjenesten, og oppslagene fra sidene går over
   service binding inne i Cloudflare.
 - **Kilden** og kontrollkilden står bare i D1 (`app_kv`), aldri i repoet ([docs/oppsett.md](docs/oppsett.md)).
   Krediteringen kommer derfra og skal vises ved sonene, med teksten om at AIP og NOTAM gjelder (`notice`).

@@ -41,11 +41,9 @@ export async function replaceCountry(db, country, zones, now = Date.now()) {
 
 // Sonene som overlapper et område [vest, sør, øst, nord], med nedre grense under maxLo meter
 export async function zonesIn(db, box, { maxLo = 100000, limit = 2000 } = {}) {
-  const cur = Object.entries(await current(db)).filter(([c, v]) => /^[A-Z]{2}$/.test(c) && Number.isInteger(v?.gen));
-  if (!cur.length) return [];
-  const which = cur.map(() => '(country = ? AND gen = ?)').join(' OR ');
-  const args = cur.flatMap(([c, v]) => [c, v.gen]);
-  const { results } = await db.prepare(`SELECT data FROM zones WHERE (${which}) AND x1 >= ? AND x0 <= ? AND y1 >= ? AND y0 <= ? AND lo <= ? ORDER BY lo LIMIT ?`)
-    .bind(...args, box[0], box[2], box[1], box[3], maxLo, limit).all();
-  return results.map((r) => JSON.parse(r.data));
+  const cur = await current(db);
+  // Bare området i spørringen (D1 tar høyst 100 parametere), og generasjonen som gjelder for hvert land etterpå
+  const { results } = await db.prepare('SELECT country, gen, data FROM zones WHERE x1 >= ? AND x0 <= ? AND y1 >= ? AND y0 <= ? AND lo <= ? ORDER BY lo LIMIT ?')
+    .bind(box[0], box[2], box[1], box[3], maxLo, limit * 2).all();
+  return results.filter((r) => cur[r.country]?.gen === r.gen).slice(0, limit).map((r) => JSON.parse(r.data));
 }

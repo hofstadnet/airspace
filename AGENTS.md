@@ -4,7 +4,7 @@ Instruksjoner for kodeagenter og andre som jobber i repoet. Beskrivelsen av pros
 
 ## Prosjektet
 
-Den felles luftromstjenesten (Cloudflare Worker `hofstadnet-airspace`): henter luftrommet én gang i døgnet, lagrer det
+Den felles luftromstjenesten (Cloudflare Worker `hofstadnet-airspace`): henter luftrommet (Norden daglig, resten av verden ukentlig), lagrer det
 i D1 og gir det til Flylogg og Været over service binding (RPC `AirspaceApi`).
 
 ## Kommandoer

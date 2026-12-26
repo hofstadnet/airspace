@@ -11,7 +11,11 @@ async function credit(db) {
   return { label: s(c.label, 60), href: url(c.href), license: s(c.license, 40), licenseHref: url(c.licenseHref) };
 }
 // Tidspunktet for den eldste hentingen, så appene kan si hvor ferske sonene er
-const oldest = (cur) => Object.values(cur).reduce((a, v) => (v?.at && (!a || v.at < a) ? v.at : a), null);
+// (bare landene i svaret når det har soner, ellers alle)
+const oldest = (cur, zones) => {
+  const only = Array.isArray(zones) && zones.length ? new Set(zones.map((z) => z.country)) : null;
+  return Object.entries(cur).reduce((a, [c, v]) => ((!only || only.has(c)) && v?.at && (!a || v.at < a) ? v.at : a), null);
+};
 const strip = ({ poly, bb, ...z }) => z;
 
 async function run(db, fn) {
@@ -19,7 +23,7 @@ async function run(db, fn) {
     await ensureSchema(db);
     const cur = await current(db);
     const body = await fn(cur);
-    return { ok: true, at: oldest(cur), credit: await credit(db), notice: NOTICE, maxBox: MAX_BOX, ...body };
+    return { ok: true, at: oldest(cur, body.zones), credit: await credit(db), notice: NOTICE, maxBox: MAX_BOX, ...body };
   } catch (e) {
     if (e?.contract) return { ok: false, error: e.message };
     console.log(JSON.stringify({ msg: 'oppslag', ok: false, error: e?.name || 'Error' }));
@@ -43,6 +47,6 @@ export const at = (db, { lat, lon } = {}) => run(db, async () => {
 
 // Hvor ferske dataene er per land, siste henting og sammendraget fra kontrollen (for status og feilsøking)
 export const info = (db) => run(db, async (cur) => {
-  const [check, last] = await Promise.all([getKv(db, 'check'), getKv(db, 'last')]);
-  return { countries: cur, check: check?.value || {}, last: last?.value || null };
+  const [check, last, failed] = await Promise.all([getKv(db, 'check'), getKv(db, 'last'), getKv(db, 'failed')]);
+  return { countries: cur, failed: failed?.value || {}, check: check?.value || {}, last: last?.value || null };
 });

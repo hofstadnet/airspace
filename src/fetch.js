@@ -2,6 +2,7 @@
 // (app_kv «source», se docs/oppsett.md), og nøkkelen i hemmeligheten SOURCE_KEY. Ingenting om brukerne sendes:
 // hentingen er den samme hver natt, uansett hvem som bruker tjenesten.
 import { fromEnumList } from './zones.js';
+import { ALL } from './countries.js';
 
 const PAGE_MAX = 25, TIMEOUT = 30000;
 const FORMATS = { 'enum-list': fromEnumList };
@@ -14,9 +15,16 @@ export function checkConfig(cfg) {
   try { u = new URL(cfg.url); } catch { throw new SourceError('adressen i oppsettet er ugyldig'); }
   if (u.protocol !== 'https:') throw new SourceError('adressen må være https');
   if (!FORMATS[cfg.format]) throw new SourceError('ukjent format');
-  const countries = (Array.isArray(cfg.countries) ? cfg.countries : []).map((c) => String(c).toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c));
+  const codes = (v) => (Array.isArray(v) ? v : []).map((c) => String(c).toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c));
+  const countries = codes(cfg.countries);
   if (!countries.length) throw new SourceError('ingen land i oppsettet');
-  return { url: u, format: cfg.format, countries, auth: cfg.auth || {}, pageSize: Math.min(Math.max(Number(cfg.pageSize) || 1000, 50), 1000) };
+  // more: landene som hentes sjeldnere, etter de første. "*" er alle (src/countries.js).
+  const more = (cfg.more === '*' ? ALL : codes(cfg.more)).filter((c) => !countries.includes(c));
+  return {
+    url: u, format: cfg.format, countries, more, auth: cfg.auth || {},
+    pageSize: Math.min(Math.max(Number(cfg.pageSize) || 1000, 50), 1000),
+    pagesPerRun: Math.min(Math.max(Number(cfg.pagesPerRun) || 30, 1), 40),
+  };
 }
 
 // Alle sonene i ett land, side for side. Kaster ved første feil, så et halvt land aldri erstatter et helt.
@@ -38,7 +46,7 @@ export async function fetchCountry(cfg, key, country, { fetcher = fetch } = {}) 
     if (!items) throw new SourceError('svaret har ingen liste');
     for (const a of items) { const z = parse(a); if (z) zones.push(z); else skipped++; }
     const total = Number(j.totalPages) || 1;
-    if (page >= total || !items.length) return { zones, skipped };
+    if (page >= total || !items.length) return { zones, skipped, pages: page };
   }
   throw new SourceError('for mange sider');
 }
