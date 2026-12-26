@@ -134,3 +134,27 @@ test('"*" er alle land, og land uten soner lagres som tomme', async () => {
   assert.ok(r.left > 200);
   assert.equal((await current(env.AIRSPACE_DB)).NO.n, 0);
 });
+
+test('med addMissing tas soner som bare finnes i kontrollkilden med som ubekreftede, med krediteringen', async () => {
+  const env = await setup();
+  await putKv(env.AIRSPACE_DB, 'control', { ...CONTROL, addMissing: true, credit: { label: 'Kontrollen', href: 'https://control.example.invalid/' } });
+  await refresh(env, { now: 1, fetcher: fakeFetch(routes()) });
+  assert.equal((await getKv(env.AIRSPACE_DB, 'check')).value.NO.added, 1);
+  const r = await api.zones(env.AIRSPACE_DB, { bbox: [17.5, 68.5, 18.5, 69.5] });
+  assert.equal(r.zones.length, 1);
+  const z = r.zones[0];
+  assert.equal(z.name, 'Bare her TIZ');
+  assert.equal(z.type, 'TIZ');
+  assert.equal(z.unconfirmed, true);
+  assert.deepEqual(z.check, { about: 'only' });
+  assert.match(z.id, /^x-/);
+  assert.equal(r.controlCredit.label, 'Kontrollen');
+  const plain = await api.zones(env.AIRSPACE_DB, { bbox: [15.5, 67.5, 16.5, 68.5] });
+  assert.equal(plain.controlCredit, null, 'ingen kreditering for kontrollen uten soner derfra');
+});
+
+test('uten addMissing tas ingen soner fra kontrollkilden med', async () => {
+  const env = await setup({ control: true });
+  await refresh(env, { now: 1, fetcher: fakeFetch(routes()) });
+  assert.equal((await api.zones(env.AIRSPACE_DB, { bbox: [17.5, 68.5, 18.5, 69.5] })).zones.length, 0);
+});

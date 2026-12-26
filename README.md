@@ -19,6 +19,8 @@ kontrollkilden ─────────────────────�
   service binding inne i Cloudflare.
 - **Kilden** og kontrollkilden står bare i D1 (`app_kv`), aldri i repoet ([docs/oppsett.md](docs/oppsett.md)).
   Krediteringen kommer derfra og skal vises ved sonene, med teksten om at AIP og NOTAM gjelder (`notice`).
+- **Kontrollen:** soner der kildene er uenige, merkes (`check`), og den laveste nedre grensen gjelder. Soner som bare
+  finnes i kontrollkilden, kan tas med som ubekreftede (`addMissing`, av og på i D1).
 - **Kontrakten** for RPC-en: [contracts/rpc/AirspaceApi.json](contracts/rpc/AirspaceApi.json).
 - **Når tjenesten er nede**, viser sidene det siste de hentet, med tidspunktet (`at`).
 

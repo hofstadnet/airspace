@@ -1,7 +1,8 @@
-// Automatisk kontroll mot en annen kilde (app_kv «control», se docs/oppsett.md). Kontrollkilden vises aldri: den
-// brukes bare til å merke soner der kildene er uenige om klasse eller nedre grense, og til å finne soner som bare
-// finnes i kontrollkilden. Appene ser fortsatt én tjeneste og én kilde.
-import { bboxOf, interiorPoint, inside, CONTROLLED } from './zones.js';
+// Automatisk kontroll mot en annen kilde (app_kv «control», se docs/oppsett.md). Den merker soner der kildene er
+// uenige om klasse eller nedre grense (z.check), og bruker da den laveste nedre grensen til det er avklart. Med
+// control.addMissing tas soner som bare finnes i kontrollkilden, med som ubekreftede (z.unconfirmed). Appene ser
+// fortsatt én tjeneste.
+import { bboxOf, interiorPoint, inside, CONTROLLED, TYPE_LABEL, FT } from './zones.js';
 
 const COMPARE = new Set([...CONTROLLED, 'R', 'P', 'D', 'TIZ', 'TIA', 'MTA', 'TSA', 'TRA']);
 const LO_TOLERANCE = 50; // meter
@@ -27,9 +28,14 @@ function fromPropsM(geo) {
     const p = f?.properties || {}, g = f?.geometry || {};
     if (g.type !== 'Polygon' || !Array.isArray(g.coordinates?.[0])) continue;
     const poly = g.coordinates[0].filter((c) => Array.isArray(c) && Number.isFinite(+c[0]) && Number.isFinite(+c[1])).map(([x, y]) => [+x, +y]);
-    const lo = Number(p['from (m amsl)']);
+    const lo = Number(p['from (m amsl)']), hi = Number(p['to (m amsl)']);
     if (poly.length < 3 || !Number.isFinite(lo) || typeof p.name !== 'string') continue;
-    out.push({ name: p.name, stem: stem(p.name), cls: /^[A-G]$/.test(p.class) ? p.class : null, lo: Math.round(lo), poly, bb: bboxOf(poly) });
+    out.push({
+      name: p.name, stem: stem(p.name), cls: /^[A-G]$/.test(p.class) ? p.class : null, kind: String(p.class || ''),
+      lo: Math.round(lo), hi: Number.isFinite(hi) ? Math.round(hi) : null,
+      byNotam: p.notam_only === 'true' || p.notam_only === true, onDemand: p.amc_only === 'true' || p.amc_only === true,
+      poly, bb: bboxOf(poly),
+    });
   }
   return out;
 }
@@ -46,8 +52,39 @@ export async function fetchControl(cfg, { fetcher = fetch } = {}) {
   return FORMATS[cfg.format](JSON.parse(text));
 }
 
-// Sammenligner sonene i ett land med kontrollkilden. Merker sonene (z.check) og gir et sammendrag.
-export function compare(zones, control) {
+// Typen til en sone fra kontrollkilden, ut fra koden eller ordet i navnet, ellers klassen den har der
+export function typeOf(c) {
+  const t = c.name.toUpperCase();
+  const code = t.match(/\bEN-?([DPR])\s?-?\d/);
+  if (code) return code[1];
+  const word = t.match(/\b(CTR|TMA|CTA|TIZ|TIA|ATZ|MATZ|TMZ|RMZ|TSA|TRA)\b/);
+  if (word) return word[1];
+  if (c.kind === 'Q') return 'D';
+  if (c.kind === 'R' || c.kind === 'P') return c.kind;
+  if (c.kind === 'Luftsport') return 'ASRA';
+  return 'OTHER';
+}
+const safeId = (s) => s.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'sone';
+const msl = (m) => ({ value: Math.round(m / FT), unit: 'FT', ref: 'MSL' });
+
+// En sone som bare finnes i kontrollkilden, i vårt format og merket som ubekreftet
+export function fromControl(c, country, n) {
+  const type = typeOf(c);
+  const hi = c.hi ?? 20000;
+  return {
+    id: `x-${safeId(c.stem)}-${n}`, country, name: c.name.replace(/[\u0000-\u001f<>]/g, '').slice(0, 80), type, typeLabel: TYPE_LABEL[type] || TYPE_LABEL.OTHER,
+    cls: CONTROLLED.has(type) ? c.cls : null,
+    lower: msl(c.lo), upper: msl(hi), lo: c.lo, hi, loGnd: false, hiGnd: false,
+    byNotam: c.byNotam, onRequest: false, onDemand: c.onDemand, activity: null,
+    unconfirmed: true, check: { about: 'only' },
+    poly: c.poly, bb: c.bb,
+  };
+}
+
+// Sammenligner sonene i ett land med kontrollkilden. Merker sonene (z.check), bruker den laveste nedre grensen når
+// kildene er uenige, og gir et sammendrag. Med addMissing gir den også sonene som bare finnes i kontrollkilden
+// (sum.added, lagres ikke i sammendraget).
+export function compare(zones, control, { addMissing = false, country = '' } = {}) {
   const sum = { compared: 0, agree: 0, differs: [], unmatched: 0, onlyControl: [] };
   const stems = new Set();
   for (const z of zones) {
@@ -62,8 +99,12 @@ export function compare(zones, control) {
     const ours = z.loGnd ? (z.lo === 0 ? 0 : null) : z.lo;
     const loHit = ours == null ? cands : cands.filter((c) => Math.abs(c.lo - ours) <= LO_TOLERANCE);
     if (!loHit.length) {
-      z.check = { about: 'lo', other: cands[0].lo };
-      sum.differs.push({ name: z.name, about: 'lo', ours: z.lo, other: cands[0].lo });
+      const other = Math.min(...cands.map((c) => c.lo));
+      z.check = { about: 'lo', other };
+      sum.differs.push({ name: z.name, about: 'lo', ours: z.lo, other });
+      // Den laveste grensen gjelder til det er avklart. Over bakken kan ikke sammenlignes med over havet, så da
+      // beholdes vår (den er 0 eller ukjent i meter over havet).
+      if (!z.loGnd && other < z.lo) { z.check.was = z.lo; z.lo = other; z.lower = msl(other); }
       continue;
     }
     if (CONTROLLED.has(z.type) && z.cls && !loHit.some((c) => !c.cls || c.cls === z.cls)) {
@@ -73,9 +114,14 @@ export function compare(zones, control) {
     }
     sum.agree++;
   }
-  const only = new Set();
-  for (const c of control) if (c.lo <= RELEVANT && !stems.has(c.stem)) only.add(c.name);
+  const only = new Set(), added = [];
+  for (const c of control) {
+    if (c.lo > RELEVANT || stems.has(c.stem)) continue;
+    only.add(c.name);
+    if (addMissing) added.push(fromControl(c, country, added.length));
+  }
   sum.onlyControl = [...only].sort().slice(0, 200);
   sum.differs = sum.differs.slice(0, 200);
+  if (addMissing) sum.added = added;
   return sum;
 }

@@ -27,7 +27,7 @@ test('soner og tak over et punkt', () => {
   const zs = items.map(fromEnumList).filter(Boolean);
   const at = zonesAt(zs, 68.07, 16.07);
   assert.deepEqual(at.map((z) => z.id), ['a1', 'a3', 'a2']);
-  assert.deepEqual(ceilingAt(zs, 68.07, 16.07), { m: 0, gnd: true, name: 'Testby CTR', type: 'CTR', cls: 'D', id: 'a1' });
+  assert.deepEqual(ceilingAt(zs, 68.07, 16.07), { m: 0, gnd: true, name: 'Testby CTR', type: 'CTR', cls: 'D', id: 'a1', unconfirmed: false });
   assert.equal(ceilingAt(zs, 68.3, 16.3).name, 'Testby TMA');
   assert.equal(ceilingAt(zs, 60, 10), null);
 });
@@ -52,4 +52,22 @@ test('navnenøkkelen finner samme sone med ulik skrivemåte', async () => {
   assert.equal(stem('EN-D162 RONDANE NOTAM'), stem('END162 Rondane'));
   assert.equal(stem('ØRLAND TMA'), stem('Orland TMA'));
   assert.notEqual(stem('EN-D451 ANDFJORDEN'), stem('EN-D460 ANDFJORDEN/GROTAER'));
+});
+
+test('uenighet om nedre grense gir den laveste, og typen for soner fra kontrollkilden', async () => {
+  const { compare, typeOf } = await import('../../src/check.js');
+  const poly = [[16, 68], [16.2, 68], [16.2, 68.2], [16, 68.2]];
+  const bb = [16, 68, 16.2, 68.2];
+  const ours = [{ name: 'Testby TMA', type: 'TMA', cls: 'D', lo: 1500, loGnd: false, lower: { value: 4921, unit: 'FT', ref: 'MSL' }, poly, bb }];
+  const ctl = [{ name: 'Testby TMA', stem: 'testby tma', cls: 'D', lo: 1000, poly, bb }];
+  compare(ours, ctl);
+  assert.equal(ours[0].lo, 1000);
+  assert.deepEqual(ours[0].check, { about: 'lo', other: 1000, was: 1500 });
+  assert.equal(ours[0].lower.ref, 'MSL');
+  const gnd = [{ name: 'Testby TMA', type: 'TMA', cls: 'D', lo: 0, loGnd: true, poly, bb }];
+  compare(gnd, [{ ...ctl[0], lo: 4000 }]);
+  assert.equal(gnd[0].lo, 0, 'fra bakken er alt lavest');
+  assert.equal(typeOf({ name: 'END999 Oppdiktet', kind: 'Q' }), 'D');
+  assert.equal(typeOf({ name: 'Oppdiktet TMA', kind: 'C' }), 'TMA');
+  assert.equal(typeOf({ name: 'Oppdiktet', kind: 'Luftsport' }), 'ASRA');
 });

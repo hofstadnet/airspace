@@ -49,8 +49,13 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
       const { zones, skipped } = got;
       const before = cur[c]?.n || 0;
       if (before && zones.length < before * MIN_SHARE) throw new SourceError(`bare ${zones.length} soner (sist ${before})`);
-      if (control && ctrlFor.has(c)) checks[c] = { at: now, ...compare(zones, control) };
-      const saved = await replaceCountry(db, c, zones, now);
+      let all = zones;
+      if (control && ctrlFor.has(c)) {
+        const { added, ...sum } = compare(zones, control, { addMissing: ctrlCfg.addMissing === true, country: c });
+        checks[c] = { at: now, ...sum, added: added?.length || 0 };
+        if (added?.length) all = zones.concat(added);
+      }
+      const saved = await replaceCountry(db, c, all, now);
       delete failed[c];
       result.countries[c] = { ok: true, n: saved.n, skipped };
     } catch (e) {
