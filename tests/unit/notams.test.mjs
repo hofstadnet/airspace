@@ -12,13 +12,17 @@ const iso = (t) => new Date(t).toISOString();
 const feat = (id, loc, extra = {}, fir = loc.slice(0, 2) + 'AA') => ({ type: 'Feature', properties: { coreNOTAMData: { notam: { id, number: '01/001', affectedFir: fir, icaoLocation: loc, effectiveStart: iso(NOW - H), effectiveEnd: iso(NOW + 24 * H), lastUpdated: iso(NOW - H), text: 'OPPDIKTET {} "[x]"', ...extra }, notamTranslation: [{ type: 'ICAO', formattedText: 'A) ' + loc }] } }, geometry: { type: 'GeometryCollection', geometries: [{ type: 'Point', coordinates: [10, 60] }] } });
 const FILE = { type: 'FeatureCollection', features: [feat('n1', 'XXAA'), feat('n2', 'XXBB'), feat('n3', 'YYCC'), feat('n4', 'XXDD', { effectiveEnd: iso(NOW - 2 * H) })] };
 
-function fetcher({ gz = true, delta = [] } = {}) {
+function fetcher({ gz = true, delta = [], rel = false } = {}) {
   const calls = [];
   const f = async (url, init = {}) => {
     calls.push(url);
     const u = new URL(url);
     if (u.pathname.endsWith('/auth/token')) return Response.json({ access_token: 't' });
-    if (u.pathname.endsWith('/v1/notams') && u.searchParams.get('classification')) return Response.json({ status: 'Success', data: { url: 'https://files.example.invalid/il.gz' } });
+    if (u.pathname.endsWith('/v1/notams') && u.searchParams.get('classification')) {
+      assert.equal(u.searchParams.get('allowRedirect'), 'false');
+      return Response.json({ status: 'Success', data: { url: rel ? '/v1/content/abc' : 'https://files.example.invalid/il.gz' } });
+    }
+    if (u.pathname === '/api/v1/content/abc') { assert.equal(init.headers.Authorization, 'Bearer t'); return new Response(gzipSync(JSON.stringify(FILE))); }
     if (u.host === 'files.example.invalid') return new Response(gz ? gzipSync(JSON.stringify(FILE)) : JSON.stringify(FILE));
     if (u.searchParams.get('lastUpdatedDate')) return Response.json({ status: 'Success', data: { geojson: delta } });
     return new Response('nei', { status: 404 });
@@ -76,7 +80,7 @@ test('full henting fra en pakket fil, så endringer med overlapp, og utløpte og
 test('etter et brudd på over 23 timer, og etter et døgn, hentes alt på nytt', async () => {
   const env = await setup();
   await sync(env, { now: NOW, fetcher: fetcher({ gz: false }) });
-  const f = fetcher();
+  const f = fetcher({ rel: true });
   const r = await sync(env, { now: NOW + 23.5 * H, fetcher: f });
   assert.equal(r.kind, 'full');
   assert.equal((await getKv(env.AIRSPACE_DB, 'notam_state')).value.gen, 2);

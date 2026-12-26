@@ -125,11 +125,13 @@ const insert = (db, gen, x) => db.prepare('INSERT INTO notams (gen, id, fir, loc
 /** Full henting: hele klassen som én fil, bare landene i oppsettet, som ny generasjon. */
 export async function fullSync(env, cfg, token, { now = Date.now(), fetcher = fetch } = {}) {
   const db = env.AIRSPACE_DB;
-  const r = await api(cfg, token, { classification: 'INTERNATIONAL' }, { fetcher });
+  // allowRedirect=false: svaret har adressen til fila (absolutt, eller relativ til API-et), gyldig i 5 minutter
+  const r = await api(cfg, token, { classification: 'INTERNATIONAL', allowRedirect: false }, { fetcher });
   const j = await r.json().catch(() => null);
-  const ref = j?.data?.url;
-  if (typeof ref !== 'string' || !ref) throw new NotamError('fikk ingen adresse til fila');
-  const url = new URL(ref, cfg.api.toString().replace(/\/?$/, '/'));
+  const ref = typeof j?.data?.url === 'string' ? j.data.url : (typeof j?.data === 'string' ? j.data : '');
+  if (!ref) throw new NotamError('fikk ingen adresse til fila');
+  const base = cfg.api.toString().replace(/\/$/, '');
+  const url = new URL(ref.startsWith('/') ? base + ref : ref);
   if (url.protocol !== 'https:') throw new NotamError('adressen til fila er ikke https');
   const sameHost = url.host === cfg.api.host;
   const file = await fetcher(url.toString(), { headers: sameHost ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(120000) });
