@@ -119,6 +119,8 @@ export async function probeDue(db, now = Date.now()) {
   const raw = (await getKv(db, 'notam'))?.value;
   if (!raw) return false;
   if (raw.probeNow) return true;
+  // I produksjon er kallene begrenset (ett hvert 3. minutt): målingen kjøres der bare når probeNow er satt
+  if (raw.use === 'prod') return false;
   const last = await getKv(db, 'notam_probe');
   return !last || now - last.at > PROBE_AGE;
 }

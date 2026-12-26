@@ -147,13 +147,14 @@ export async function fullSync(env, cfg, token, { now = Date.now(), fetcher = fe
   const state = (await getKv(db, 'notam_state'))?.value || {};
   const gen = (state.gen || 0) + 1;
   await db.prepare('DELETE FROM notams WHERE gen = ?').bind(gen).run();
-  let seen = 0, kept = 0, batch = [];
+  let seen = 0, kept = 0, batch = [], newest = 0;
   const flush = async () => { if (batch.length) { await db.batch(batch); batch = []; } };
   await scanArrayObjects(await maybeGunzip(file), async (s) => {
     let f; try { f = JSON.parse(s); } catch { return; }
     const x = fromFeature(f);
     if (!x) return;
     seen++;
+    if (x.updated > newest) newest = x.updated;
     if (!wanted(x, cfg.prefixes) || x.cancelled) return;
     if (++kept > MAX_NOTAMS) throw new NotamError('for mange NOTAM');
     batch.push(insert(db, gen, x));
@@ -161,7 +162,9 @@ export async function fullSync(env, cfg, token, { now = Date.now(), fetcher = fe
   });
   await flush();
   if (!seen) throw new NotamError('fila hadde ingen NOTAM');
-  const next = { ...state, gen, fullAt: now, deltaAt: now, n: kept, seen, use: cfg.use };
+  // Fila kan være laget en stund før den hentes: endringene tas fra den nyeste endringen i fila, ikke fra nå
+  const from = newest && newest < now ? Math.max(newest, now - 23 * 3600e3) : now;
+  const next = { ...state, gen, fullAt: now, deltaAt: from, syncAt: now, fileAt: newest || null, n: kept, seen, use: cfg.use };
   await putKv(db, 'notam_state', next, now);
   await db.prepare('DELETE FROM notams WHERE gen <> ?').bind(gen).run();
   return { kind: 'full', n: kept, seen };
@@ -184,7 +187,7 @@ export async function deltaSync(env, cfg, token, { now = Date.now(), fetcher = f
   }
   for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
   const n = (await db.prepare('SELECT count(*) AS n FROM notams WHERE gen = ?').bind(state.gen).first())?.n ?? null;
-  await putKv(db, 'notam_state', { ...state, deltaAt: now, n }, now);
+  await putKv(db, 'notam_state', { ...state, deltaAt: now, syncAt: now, n }, now);
   return { kind: 'delta', changed: up, removed: gone, n };
 }
 
@@ -227,7 +230,8 @@ export async function notams(db, { bbox, locations = [], firs = [], now = Date.n
   const raw = (await getKv(db, 'notam'))?.value;
   const state = (await getKv(db, 'notam_state'))?.value;
   const last = (await getKv(db, 'notam_last'))?.value || null;
-  const updatedAt = state?.deltaAt ?? null;
+  // Når NOTAM sist ble oppdatert fra kilden (full henting eller endringer)
+  const updatedAt = state?.syncAt ?? state?.deltaAt ?? null;
   const base = { updatedAt, stale: !updatedAt || now - updatedAt > STALE, lastError: last && !last.ok ? last.error : null };
   if (!raw?.show) return { available: false, reason: 'NOTAM vises ikke ennå', ...base, notams: [] };
   if (state?.use !== 'prod') return { available: false, reason: 'bare testdata', ...base, notams: [] };
