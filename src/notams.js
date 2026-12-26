@@ -135,12 +135,14 @@ export async function fullSync(env, cfg, token, { now = Date.now(), fetcher = fe
   const j = await r.json().catch(() => null);
   const ref = typeof j?.data?.url === 'string' ? j.data.url : (typeof j?.data === 'string' ? j.data : '');
   if (!ref) throw new NotamError('fikk ingen adresse til fila');
+  // Relativ adresse: «/nmsapi/v1/content/…» (fra roten) eller «/v1/content/…» (fra API-et)
   const base = cfg.api.toString().replace(/\/$/, '');
-  const url = new URL(ref.startsWith('/') ? base + ref : ref);
+  const apiPath = cfg.api.pathname.replace(/\/$/, '');
+  const url = new URL(!ref.startsWith('/') ? ref : apiPath && ref.startsWith(apiPath + '/') ? cfg.api.origin + ref : base + ref);
   if (url.protocol !== 'https:') throw new NotamError('adressen til fila er ikke https');
   const sameHost = url.host === cfg.api.host;
   const file = await fetcher(url.toString(), { headers: sameHost ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(120000) });
-  if (!file.ok || !file.body) { await file.body?.cancel?.(); throw new NotamError(`fila svarte ${file.status}`); }
+  if (!file.ok || !file.body) { await file.body?.cancel?.(); throw new NotamError(`fila svarte ${file.status} (${url.pathname.split('/').slice(0, -1).join('/')})`); }
 
   const state = (await getKv(db, 'notam_state'))?.value || {};
   const gen = (state.gen || 0) + 1;
