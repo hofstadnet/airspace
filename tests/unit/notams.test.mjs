@@ -77,11 +77,11 @@ test('full henting fra en pakket fil, så endringer med overlapp, og utløpte og
   assert.equal(box.notams.length, 2);
 });
 
-test('etter et brudd på over 23 timer, og etter et døgn, hentes alt på nytt', async () => {
+test('etter et døgn hentes alt på nytt', async () => {
   const env = await setup();
   await sync(env, { now: NOW, fetcher: fetcher({ gz: false }) });
   const f = fetcher({ rel: true });
-  const r = await sync(env, { now: NOW + 23.5 * H, fetcher: f });
+  const r = await sync(env, { now: NOW + 24.5 * H, fetcher: f });
   assert.equal(r.kind, 'full');
   assert.equal((await getKv(env.AIRSPACE_DB, 'notam_state')).value.gen, 2);
   const { results } = await env.AIRSPACE_DB.prepare('SELECT DISTINCT gen FROM notams').all();
@@ -111,4 +111,16 @@ test('feil hos kilden lagres uten å kaste, og uten sync er hentingen av', async
   assert.equal((await getKv(env.AIRSPACE_DB, 'notam_last')).value.ok, false);
   const off = await setup({ ...CFG, sync: false });
   assert.equal((await sync(off, { now: NOW, fetcher: fetcher() })).skipped, 'av');
+});
+
+test('en full henting som feiler, prøves ikke igjen før det har gått et døgn', async () => {
+  const env = await setup();
+  let calls = 0;
+  const bad = async (url) => { const u = new URL(url); if (u.pathname.endsWith('/auth/token')) return Response.json({ access_token: 't' }); calls++; return new Response('nei', { status: 429 }); };
+  assert.equal((await sync(env, { now: NOW, fetcher: bad })).ok, false);
+  assert.equal(calls, 1);
+  const r = await sync(env, { now: NOW + 5 * 60e3, fetcher: bad });
+  assert.deepEqual([r.ok, r.error, calls], [false, 'venter på neste fulle henting', 1]);
+  const ok = await sync(env, { now: NOW + 24.2 * H, fetcher: fetcher() });
+  assert.deepEqual([ok.ok, ok.kind], [true, 'full']);
 });
