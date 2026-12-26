@@ -65,7 +65,8 @@ test('feil hos kilden eller mye færre soner rører ikke det som er lagret', asy
   const later = 1000 + 21 * 3600e3;
   const bad = await refresh(env, { now: later, fetcher: fakeFetch({ 'https://source.example.invalid/api/zones': new Response('x', { status: 503 }) }) });
   assert.deepEqual(bad.countries.NO, { ok: false, error: 'kilden svarte 503' });
-  const few = await refresh(env, { now: later, fetcher: fakeFetch(routes(items.slice(0, 1))) });
+  assert.equal((await refresh(env, { now: later + 3600e3, fetcher: fakeFetch(routes()) })).fresh, true, 'landet prøves ikke igjen med en gang');
+  const few = await refresh(env, { now: later + 7 * 3600e3, fetcher: fakeFetch(routes(items.slice(0, 1))) });
   assert.equal(few.countries.NO.ok, false);
   assert.equal((await current(env.AIRSPACE_DB)).NO.n, 3);
   assert.equal((await api.zones(env.AIRSPACE_DB, { bbox: [15.5, 67.5, 16.5, 68.5] })).zones.length, 3);
@@ -107,4 +108,29 @@ test('feil i kontrollkilden stopper ikke hentingen', async () => {
   const r = await refresh(env, { now: 1, fetcher: fakeFetch({ 'https://source.example.invalid/api/zones': page(items) }) });
   assert.equal(r.countries.NO.ok, true);
   assert.equal(r.control.ok, false);
+});
+
+test('flere land: de første oftest, resten sjeldnere, og aldri flere sider enn grensen per kjøring', async () => {
+  const env = await setup();
+  await putKv(env.AIRSPACE_DB, 'source', { ...SOURCE, more: ['SE', 'FI', 'DK'], pagesPerRun: 2 });
+  const f = fakeFetch(routes());
+  const r1 = await refresh(env, { now: 1000, fetcher: f });
+  assert.deepEqual(Object.keys(r1.countries), ['NO', 'SE']);
+  assert.equal(r1.left, 2);
+  const r2 = await refresh(env, { now: 2000, fetcher: f });
+  assert.deepEqual(Object.keys(r2.countries).sort(), ['DK', 'FI']);
+  assert.equal((await refresh(env, { now: 3000, fetcher: f })).fresh, true);
+  const day = 1000 + 21 * 3600e3;
+  assert.deepEqual(Object.keys((await refresh(env, { now: day, fetcher: f })).countries), ['NO'], 'bare det første landet etter et døgn');
+  const z = await api.zones(env.AIRSPACE_DB, { bbox: [15.5, 67.5, 16.5, 68.5] });
+  assert.equal(z.zones.length, 12, 'testkilden gir de samme 3 sonene i hvert av de 4 landene, og bare generasjonen som gjelder');
+});
+
+test('"*" er alle land, og land uten soner lagres som tomme', async () => {
+  const env = await setup();
+  await putKv(env.AIRSPACE_DB, 'source', { ...SOURCE, more: '*', pagesPerRun: 3 });
+  const r = await refresh(env, { now: 1000, fetcher: fakeFetch({ 'https://source.example.invalid/api/zones': page([]) }) });
+  assert.equal(Object.keys(r.countries).length, 3);
+  assert.ok(r.left > 200);
+  assert.equal((await current(env.AIRSPACE_DB)).NO.n, 0);
 });

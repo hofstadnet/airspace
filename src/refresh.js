@@ -1,43 +1,69 @@
-// Den daglige hentingen: alle landene i oppsettet, kontrollen mot den andre kilden, og så lagring land for land.
-// En feil i ett land rører ikke det som er lagret for landet. Et svar med mye færre soner enn sist lagres ikke.
-import { fetchCountry, SourceError } from './fetch.js';
+// Hentingen hver time: landene i oppsettet. «countries» hentes når de er over 20 timer gamle, «more» når de er over
+// 7 dager gamle, eldste først, og aldri flere sider enn pagesPerRun per kjøring (grensen for kall per kjøring i
+// Workers). Kontrollen mot den andre kilden gjøres for landene den dekker. En feil i ett land rører ikke det som er
+// lagret for landet, og landet prøves tidligst igjen etter 6 timer. Et svar med mye færre soner enn sist lagres ikke.
+import { checkConfig, fetchCountry, SourceError } from './fetch.js';
 import { fetchControl, compare } from './check.js';
 import { getKv, putKv, current, replaceCountry } from './store.js';
 
 export const MAX_AGE = 20 * 3600 * 1000;
+export const MORE_AGE = 7 * 864e5;
+const RETRY = 6 * 3600 * 1000;
 const MIN_SHARE = 0.5;
+
+/** Landene som skal hentes nå, i rekkefølge. */
+export function due(c, cur, failed, now, force = false) {
+  const age = (k) => (cur[k]?.at ? now - cur[k].at : Infinity);
+  const ok = (k) => !(failed[k] && now - failed[k].at < RETRY);
+  const pick = (list, max) => list.filter((k) => (force || age(k) > max) && (force || ok(k))).sort((a, b) => age(b) - age(a));
+  return [...pick(c.countries, MAX_AGE), ...pick(c.more, MORE_AGE)];
+}
 
 export async function refresh(env, { now = Date.now(), fetcher = fetch, force = false } = {}) {
   const db = env.AIRSPACE_DB;
-  const cfg = (await getKv(db, 'source'))?.value;
+  const raw = (await getKv(db, 'source'))?.value;
+  if (!raw) return { ok: false, error: 'kilden er ikke satt opp' };
+  let cfg;
+  try { cfg = checkConfig(raw); } catch (e) { return { ok: false, error: e.message }; }
   const cur = await current(db);
-  const countries = Array.isArray(cfg?.countries) ? cfg.countries.map(String) : [];
-  const stale = countries.filter((c) => force || !cur[c] || now - cur[c].at > MAX_AGE);
-  if (!cfg) return { ok: false, error: 'kilden er ikke satt opp' };
-  if (!stale.length) return { ok: true, fresh: true };
+  const failed = (await getKv(db, 'failed'))?.value || {};
+  const queue = due(cfg, cur, failed, now, force);
+  if (!queue.length) return { ok: true, fresh: true };
   if (!env.SOURCE_KEY) return { ok: false, error: 'nøkkelen mangler' };
 
   const ctrlCfg = (await getKv(db, 'control'))?.value || null;
+  const ctrlFor = new Set(ctrlCfg?.countries || ['NO']);
   let control = null, ctrlError = null;
-  try { control = await fetchControl(ctrlCfg, { fetcher }); } catch (e) { ctrlError = e.message; }
+  if (ctrlCfg && queue.some((c) => ctrlFor.has(c))) {
+    try { control = await fetchControl(ctrlCfg, { fetcher }); } catch (e) { ctrlError = e.message; }
+  }
 
-  const result = { ok: true, at: now, countries: {} };
+  const result = { ok: true, at: now, countries: {}, left: 0 };
   const checks = (await getKv(db, 'check'))?.value || {};
-  for (const c of stale) {
+  let pages = 0;
+  for (const c of queue) {
+    if (pages >= cfg.pagesPerRun) { result.left++; continue; }
     try {
-      const { zones, skipped } = await fetchCountry(cfg, env.SOURCE_KEY, c, { fetcher });
+      const got = await fetchCountry(raw, env.SOURCE_KEY, c, { fetcher });
+      pages += got.pages || 1;
+      const { zones, skipped } = got;
       const before = cur[c]?.n || 0;
-      if (!zones.length || (before && zones.length < before * MIN_SHARE)) throw new SourceError(`bare ${zones.length} soner (sist ${before})`);
-      if (control && (ctrlCfg.countries || ['NO']).includes(c)) checks[c] = { at: now, ...compare(zones, control) };
+      if (before && zones.length < before * MIN_SHARE) throw new SourceError(`bare ${zones.length} soner (sist ${before})`);
+      if (control && ctrlFor.has(c)) checks[c] = { at: now, ...compare(zones, control) };
       const saved = await replaceCountry(db, c, zones, now);
+      delete failed[c];
       result.countries[c] = { ok: true, n: saved.n, skipped };
     } catch (e) {
+      pages++;
       result.ok = false;
-      result.countries[c] = { ok: false, error: e instanceof SourceError ? e.message : (e?.name || 'Error') };
+      const error = e instanceof SourceError ? e.message : (e?.name || 'Error');
+      failed[c] = { at: now, error };
+      result.countries[c] = { ok: false, error };
     }
   }
   if (ctrlError) result.control = { ok: false, error: ctrlError };
   await putKv(db, 'check', checks, now);
+  await putKv(db, 'failed', failed, now);
   await putKv(db, 'last', result, now);
   return result;
 }

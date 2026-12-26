@@ -12,7 +12,7 @@ slag, og at tjenestene holdes adskilt.
 
 - Eget repo og egen Worker (`hofstadnet-airspace`), uten offentlig adresse. Flylogg og Været spør over service binding
   (RPC `AirspaceApi`). Sider utenfor kontoen kan få et token for `/v1/` senere.
-- Én kilde med åpent API og nøkkel, hentet én gang i døgnet per land og lagret i D1. Kontrollen mot en annen kilde
+- Én kilde med åpent API og nøkkel, hentet én gang i døgnet for landene som betyr mest og én gang i uka for resten av verden, og lagret i D1. Kontrollen mot en annen kilde
   merker soner der de er uenige, men den andre kilden vises aldri.
 - Hvert land byttes helt eller ikke i det hele tatt (generasjoner i D1), og et svar med under halvparten så mange soner
   som sist lagres ikke.

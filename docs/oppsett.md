@@ -35,6 +35,7 @@ oppdiktet.
   "url": "https://source.example.invalid/api/airspaces",
   "format": "enum-list",
   "countries": ["NO", "SE", "FI"],
+  "more": "*",
   "auth": { "header": "x-key" },
   "credit": { "label": "Kilden", "href": "https://source.example.invalid/", "license": "CC BY-NC 4.0",
               "licenseHref": "https://license.example.invalid/" }
@@ -43,6 +44,10 @@ oppdiktet.
 
 - `format: enum-list`: sider med `items`, `totalPages`, typene og klassene som tall, og grensene som
   `{ value, unit, referenceDatum }` (se `src/zones.js`). Spørringen får `country`, `page` og `limit`.
+- `countries`: landene som betyr mest, hentet på nytt når de er over 20 timer gamle. `more`: de andre landene, hentet
+  når de er over 7 dager gamle, enten som en liste eller `"*"` for alle (`src/countries.js`). Land uten soner lagres
+  som tomme. `pagesPerRun` (standard 30, høyst 40) er hvor mange sider som hentes per kjøring, så hele verden blir
+  hentet over noen timer uten å gå over grensen for kall i Workers.
 - `auth`: `{ "header": "<navn>" }` eller `{ "query": "<navn>" }`. Nøkkelen er `SOURCE_KEY`.
 
 `control`: kontrollkilden (valgfri). Den vises aldri, men merker soner der kildene er uenige.
@@ -56,12 +61,12 @@ oppdiktet.
 `tokens`: tokenene for `/v1/` (valgfri): `{ "<navn>": "<SHA-256 av tokenet i hex>" }`. Selve tokenet gis til den som
 skal bruke det, og står ikke noe sted her.
 
-Hentingen kjører hver 6. time og henter på nytt når et land er over 20 timer gammelt. Etter at `source` er lagt inn, kan
+Hentingen kjører hver time. Et land som feiler, prøves igjen tidligst etter 6 timer. Etter at `source` er lagt inn, kan
 den startes med en gang ved å publisere på nytt (Actions → Build → Run workflow) og vente på neste kjøring, eller
 lokalt med `curl "http://localhost:4344/__scheduled"` under `npm run dev`.
 
 ## Når noe er galt
 
-- `info()` over RPC-en (eller `/v1/info`) viser når hvert land sist ble hentet, siste feil og sammendraget fra
+- `info()` over RPC-en (eller `/v1/info`) viser når hvert land sist ble hentet, land som feilet (`failed`), siste kjøring og sammendraget fra
   kontrollen: hvor mange soner som ble sammenlignet, hvilke som er uenige, og soner som bare finnes i kontrollkilden.
 - Et land med under halvparten så mange soner som sist lagres ikke. Det gamle gjelder til neste vellykkede henting.
