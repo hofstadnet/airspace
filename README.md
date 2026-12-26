@@ -1,27 +1,34 @@
-# <repo-navn>
+# airspace
 
-<!-- Én setning: hva repoet er, og for hvem. -->
+Den felles luftromstjenesten for hofstad.net. Workeren `hofstadnet-airspace` henter luftrommet (CTR, TMA, CTA,
+restriksjons- og fareområder, militære øvingsområder, TIZ og luftsportsområder) for landene i oppsettet én gang i
+døgnet, kontrollerer det mot en annen kilde og gir det til Flylogg og Været. Alle sidene viser derfor det samme
+luftrommet, og nøkkelen og hentingen ligger bare her ([beslutning 0001](docs/decisions/0001-felles-luftromstjeneste.md)).
+
+```
+kilden ──(én gang i døgnet, nøkkel)──► hofstadnet-airspace ──► D1 (sonene, oppsettet)
+kontrollkilden ──────────────────────►        │
+                                               ├── RPC AirspaceApi ──► Flylogg (flights), Været (wx)
+                                               └── /v1/ med token ───► sider utenfor kontoen (av til den får adresse)
+```
+
+- **Hva som sendes ut:** ingenting om brukerne. Hentingen er den samme hver natt, og oppslagene fra sidene går over
+  service binding inne i Cloudflare.
+- **Kilden** og kontrollkilden står bare i D1 (`app_kv`), aldri i repoet ([docs/oppsett.md](docs/oppsett.md)).
+  Krediteringen kommer derfra og skal vises ved sonene, med teksten om at AIP og NOTAM gjelder (`notice`).
+- **Kontrakten** for RPC-en: [contracts/rpc/AirspaceApi.json](contracts/rpc/AirspaceApi.json).
+- **Når tjenesten er nede**, viser sidene det siste de hentet, med tidspunktet (`at`).
 
 ## Kom i gang
 
-<!-- Hvordan installere, bygge og teste lokalt. -->
+```
+npm ci
+npm run test:unit
+npm run dev        # http://localhost:4344, tom database. Oppsettet legges inn som i docs/oppsett.md.
+```
 
-## Etter at repoet er laget fra malen
-
-- [ ] Fyll inn denne README-en og `description` på repoet.
-- [ ] Fyll inn `AGENTS.md`: prosjektet, kommandoene og reglene som gjelder repoet. Felles regler:
-      https://github.com/hofstadnet/guidelines.
-- [ ] `.github/workflows/code-scanning.yml`: legg til språkene repoet bruker.
-- [ ] `.github/dependabot.yml`: slå på økosystemene repoet bruker.
-- [ ] `.github/workflows/dependabot-automerge.yml`: utvid til flere økosystemer når repoet har tester som fanger
-      brudd, og bruk et app-token hvis repoet publiserer ved push til `main`.
-- [ ] Privat repo: slett `.github/workflows/scorecard.yml`.
-- [ ] Legg repoet til i `github.json` i [hofstadnet/operations](https://github.com/hofstadnet/operations) (synlighet,
-      beskrivelse og påkrevde sjekker) i en pull request, og kjør `node scripts/apply-settings.mjs --repo <navn>` og så
-      `--apply` der når den er merget. Det setter regelsettet, sikkerhetsinnstillingene og tilgangen for teamet, som
-      ikke følger med når et repo lages fra en mal. Et repo som ikke står i `github.json`, meldes av den ukentlige
-      kontrollen.
-- [ ] Legg til en `build`/`test`-jobb og legg den til som påkrevd sjekk i `github.json`.
+Første gang i GitHub: [docs/oppsett.md](docs/oppsett.md) (miljø, token, nøkkel). Publiseringen skjer fra `main`
+(`.github/workflows/ci.yml`).
 
 ## Sikkerhet
 

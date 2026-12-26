@@ -1,0 +1,14 @@
+{
+  "name": "hofstadnet-airspace",
+  "private": true,
+  "description": "Den felles luftromstjenesten for hofstad.net: henter luftrommet én gang i døgnet og gir det til Flylogg og Været over service binding.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --persist-to .state --test-scheduled",
+    "test:unit": "node --test \"tests/unit/*.test.mjs\"",
+    "check": "node scripts/check-sources.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}

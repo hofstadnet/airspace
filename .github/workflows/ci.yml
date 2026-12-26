@@ -1,0 +1,125 @@
+name: Build
+
+# Sjekker hver pull request og main, og publiserer fra main når alt er grønt.
+#  - build: signaturene på npm-pakkene, enhetstester, sjekken av kilder i repoet og Workeren pakket uten å publisere.
+#    På main lastes den pakkede Workeren opp, så publiseringen bruker nøyaktig det som ble testet.
+#  - deploy: publiserer Workeren hofstadnet-airspace i miljøet «production», bare fra main. Databasen lages her første
+#    gang (navnet fra wrangler.jsonc). Nøkkelen til kilden (SOURCE_KEY) kommer fra miljøet og sendes til wrangler på
+#    stdin. Står repovariabelen DEPLOY_PAUSED til «true», eller mangler CLOUDFLARE_ACCOUNT_ID, publiseres ingenting.
+# Bare deploy har hemmeligheter med tilgang til noe. build får lista over kildenavn (SOURCE_TERMS, en repohemmelighet
+# uten tilgang til noe). Miljøet tillater bare main, så ingen branch eller pull request får tokenet.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      # Installerer nøyaktig det låsefilen sier, uten å kjøre installasjonsskript fra pakkene.
+      - run: npm ci --ignore-scripts
+
+      - name: Signaturer på npm-pakkene
+        run: |
+          for i in 1 2 3; do npm audit signatures && exit 0; sleep 15; done; exit 1
+
+      - name: Enhetstester
+        run: npm run test:unit
+
+      # Lista over kildenavn ligger bare i hemmeligheten SOURCE_TERMS. Uten den (Dependabot, fork) sjekkes bare
+      # adressene og id-ene. Loggen viser fil og linje, aldri ordet.
+      - name: Ingen kilder i repoet
+        env:
+          SOURCE_TERMS: ${{ secrets.SOURCE_TERMS }}
+          PR_TEXT: ${{ format('{0}\n{1}', github.event.pull_request.title, github.event.pull_request.body) }}
+        run: npm run check
+
+      - name: Workeren kan pakkes
+        run: npx wrangler deploy --dry-run --outdir worker-bundle
+
+      - if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker
+          path: worker-bundle/
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: build
+    if: >-
+      ${{ vars.DEPLOY_PAUSED != 'true' && vars.CLOUDFLARE_ACCOUNT_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+        github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      # Bare for wrangler.jsonc og wrangler i låsefilen. Koden som publiseres, kommer fra build.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - run: npm ci --ignore-scripts
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: worker
+          path: worker-bundle
+
+      # Databasen finnes, eller lages i Vest-Europa. Id-en er ikke hemmelig, men står ikke i repoet: den settes inn i
+      # wrangler.jsonc her.
+      - name: Databasen
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -uo pipefail
+          api() { printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" | curl -sf --max-time 20 -H @- "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/$1"; }
+          find() { api "d1/database?name=hofstadnet-airspace" | jq -r '[.result[] | select(.name == "hofstadnet-airspace") | .uuid][0] // empty'; }
+          db=$(find) || { echo "::error::Fikk ikke lest databasene. Sjekk CLOUDFLARE_DEPLOY_TOKEN (D1 Edit)."; exit 1; }
+          if [ -z "$db" ]; then
+            npx wrangler d1 create hofstadnet-airspace --location weur > /dev/null
+            db=$(find) || db=""
+          fi
+          [[ "$db" =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::Fant ikke databasen hofstadnet-airspace etter at den skulle lages."; exit 1; }
+          node -e 'const f="wrangler.jsonc",fs=require("fs");const s=fs.readFileSync(f,"utf8");const t=s.replace("\"database_name\": \"hofstadnet-airspace\" }","\"database_name\": \"hofstadnet-airspace\", \"database_id\": \""+process.argv[1]+"\" }");if(t===s)process.exit(1);fs.writeFileSync(f,t)' "$db"
+          echo "Databasen er klar."
+
+      # Nøkkelen legges inn i samme versjon som koden, fra miljøet hver gang. Den sendes på stdin, aldri som argument
+      # eller fil, og skrives aldri til logg. Mangler den, beholder Workeren den den har.
+      - name: Publiser
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          SOURCE_KEY: ${{ secrets.SOURCE_KEY }}
+        run: |
+          set -o pipefail
+          node -e 'const k=process.env.SOURCE_KEY; process.stdout.write(JSON.stringify(k?{SOURCE_KEY:k}:{}))' \
+            | npx wrangler deploy worker-bundle/index.js --no-bundle --secrets-file /dev/stdin

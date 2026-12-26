@@ -27,4 +27,10 @@ Rapporten kan skrives på norsk eller engelsk.
   oppsett for kodesikkerhet), og private sårbarhetsrapporter er slått på. Innstillingene ligger i
   [hofstadnet/operations](https://github.com/hofstadnet/operations) (`github.json`) og sjekkes hver uke.
 
-<!-- Beskriv det som er spesielt for dette repoet: hva som publiseres, hvor, med hvilke nøkler. -->
+
+
+## Dette repoet
+
+- Workeren `hofstadnet-airspace` har ingen offentlig adresse. Flylogg og Været spør over service binding.
+- `/v1/` krever et token. Bare SHA-256 av tokenene står i D1, og de skal brukes fra en server, ikke fra en nettleser.
+- Nøkkelen til kilden (`SOURCE_KEY`) og tokenet for publiseringen ligger bare i miljøet `production`.
