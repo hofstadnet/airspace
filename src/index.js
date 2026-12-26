@@ -1,6 +1,7 @@
 // Den felles luftromstjenesten for hofstad.net (Worker hofstadnet-airspace).
 //
-// - scheduled: hver time hentes landene som er for gamle, se src/refresh.js.
+// - scheduled: hver time hentes landene som er for gamle (src/refresh.js), og sammendraget sendes til statussiden
+//   (src/status.js, binding STATUS).
 // - AirspaceApi: RPC for Flylogg og Været over service binding (src/api.js, contracts/rpc/AirspaceApi.json).
 // - fetch: det samme over nettet med token (src/http.js), for sider utenfor kontoen. Workeren har ingen adresse før
 //   routes legges inn i wrangler.jsonc.
@@ -9,6 +10,7 @@
 
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { ensureSchema } from './store.js';
+import { report } from './status.js';
 import { refresh } from './refresh.js';
 import * as api from './api.js';
 import { handle } from './http.js';
@@ -28,6 +30,9 @@ export default {
         await ensureSchema(env.AIRSPACE_DB);
         const r = await refresh(env, { now: event.scheduledTime });
         console.log(JSON.stringify({ msg: 'henting', ok: r.ok, fresh: !!r.fresh, error: r.error || null, countries: r.countries || null, control: r.control || null }));
+        // Sammendraget til den felles statussiden (src/status.js)
+        const s = await report(env, event.scheduledTime);
+        if (!s.skipped && !s.ok) console.log(JSON.stringify({ msg: 'status', ok: false, error: s.error }));
       } catch (e) {
         console.log(JSON.stringify({ msg: 'henting', ok: false, error: e?.name || 'Error' }));
       }
