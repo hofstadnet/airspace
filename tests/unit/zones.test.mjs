@@ -42,3 +42,14 @@ test('flygenivå regnes i meter', () => {
   assert.equal(meters({ value: 95, unit: 'FL' }), 2896);
   assert.equal(meters({ value: 300, unit: 'M' }), 300);
 });
+
+test('navnenøkkelen finner samme sone med ulik skrivemåte', async () => {
+  const { stem } = await import('../../src/check.js');
+  assert.equal(stem('EN-D451 ANDFJORDEN NOTAM'), stem('END451 Andfjorden'));
+  assert.equal(stem('EN-R112 OSLO 2 NOTAM'), stem('ENR112 Oslo 2'));
+  assert.equal(stem('KIRKENES TMA WEST'), stem('Kirkenes West TMA'));
+  assert.equal(stem('POLARIS CTA 14'), stem('POLARIS CTA 15'));
+  assert.equal(stem('EN-D162 RONDANE NOTAM'), stem('END162 Rondane'));
+  assert.equal(stem('ØRLAND TMA'), stem('Orland TMA'));
+  assert.notEqual(stem('EN-D451 ANDFJORDEN'), stem('EN-D460 ANDFJORDEN/GROTAER'));
+});

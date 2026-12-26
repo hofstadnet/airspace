@@ -9,8 +9,16 @@ const RELEVANT = 6000; // soner som starter over dette, angår ikke oss
 
 // Navn uten skilletegn, aksenter og nummer på slutten: «EN-D404 Setermoen» og «END404 Setermoen» blir like, og
 // delene «Evenes TMA 2» og «Evenes TMA» får samme stamme
-export const stem = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-  .replace(/ø/g, 'o').replace(/æ/g, 'ae').replace(/å/g, 'a').replace(/[^a-z0-9]/g, '').replace(/\d+$/, '');
+// Navnenøkkelen for å finne samme sone i begge kildene. Områder med kode (EN-D451, END451, ENR112) matches på koden.
+// Ellers ordene uten tall og uten «NOTAM», i alfabetisk rekkefølge, så «KIRKENES TMA WEST» og «Kirkenes West TMA» og
+// delene av samme område («POLARIS CTA 14», «… 15») får samme nøkkel. Æ, ø og å skrives som a, o og a.
+export function stem(s) {
+  const t = String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/ø/g, 'o').replace(/æ/g, 'a').replace(/å/g, 'a').replace(/aa/g, 'a');
+  const code = t.match(/\ben-?([dpr])\s?-?(\d{2,4}[a-z]?)\b/);
+  if (code) return `en${code[1]}${code[2]}`;
+  return t.split(/[^a-z0-9]+/).filter((w) => w && !/^\d+$/.test(w) && w !== 'notam').sort().join(' ');
+}
 
 // Kontrollkilden i formatet «props-m»: GeoJSON med navn, klasse og grenser i meter over havet i egenskapene
 function fromPropsM(geo) {
