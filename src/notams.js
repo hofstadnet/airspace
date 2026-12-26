@@ -232,7 +232,10 @@ export async function notams(db, { bbox, locations = [], firs = [], now = Date.n
   const last = (await getKv(db, 'notam_last'))?.value || null;
   // Når NOTAM sist ble oppdatert fra kilden (full henting eller endringer)
   const updatedAt = state?.syncAt ?? state?.deltaAt ?? null;
-  const base = { updatedAt, stale: !updatedAt || now - updatedAt > STALE, lastError: last && !last.ok ? last.error : null };
+  // Krediteringen og merknaden står i oppsettet (app_kv «notam»: credit, notice), aldri i koden
+  const credit = raw?.credit && typeof raw.credit.label === 'string' ? { label: raw.credit.label, href: /^https:\/\//.test(raw.credit.href || '') ? raw.credit.href : null } : null;
+  const notice = typeof raw?.notice === 'string' ? raw.notice : 'NOTAM kan mangle eller være utdatert. Offisielle NOTAM gjelder alltid.';
+  const base = { updatedAt, stale: !updatedAt || now - updatedAt > STALE, lastError: last && !last.ok ? last.error : null, credit, notice };
   if (!raw?.show) return { available: false, reason: 'NOTAM vises ikke ennå', ...base, notams: [] };
   if (state?.use !== 'prod') return { available: false, reason: 'bare testdata', ...base, notams: [] };
   if (!state?.gen) return { available: false, reason: 'NOTAM er ikke hentet ennå', ...base, notams: [] };
