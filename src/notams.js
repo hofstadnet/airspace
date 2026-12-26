@@ -26,10 +26,13 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS notams_loc ON notams (gen, loc)',
   'CREATE INDEX IF NOT EXISTS notams_fir ON notams (gen, fir)',
 ];
-const ready = new WeakMap();
+// Bare at oppsettet er ferdig huskes, ikke selve løftet: et løfte som deles mellom forespørsler, kan henge etter en kald
+// start og la alle senere kall i isolatet vente.
+const done = new WeakSet();
 export async function ensureNotamSchema(db) {
-  if (!ready.has(db)) ready.set(db, db.batch(SCHEMA.map((s) => db.prepare(s))).catch((e) => { ready.delete(db); throw e; }));
-  return ready.get(db);
+  if (done.has(db)) return;
+  await db.batch(SCHEMA.map((s) => db.prepare(s)));
+  done.add(db);
 }
 
 const ms = (v) => { const t = Date.parse(v || ''); return Number.isFinite(t) ? t : null; };
