@@ -10,7 +10,7 @@ const CFG = { use: 'prod', sync: true, show: true, credit: { label: 'Prøvekilde
 const H = 3600e3, NOW = Date.UTC(2026, 11, 26, 12);
 const iso = (t) => new Date(t).toISOString();
 const feat = (id, loc, extra = {}, fir = loc.slice(0, 2) + 'AA') => ({ type: 'Feature', properties: { coreNOTAMData: { notam: { id, number: '01/001', affectedFir: fir, icaoLocation: loc, effectiveStart: iso(NOW - H), effectiveEnd: iso(NOW + 24 * H), lastUpdated: iso(NOW - H), text: 'OPPDIKTET {} "[x]"', ...extra }, notamTranslation: [{ type: 'ICAO', formattedText: 'A) ' + loc }] } }, geometry: { type: 'GeometryCollection', geometries: [{ type: 'Point', coordinates: [10, 60] }] } });
-const FILE = { type: 'FeatureCollection', features: [feat('n1', 'XXAA'), feat('n2', 'XXBB'), feat('n3', 'YYCC'), feat('n4', 'XXDD', { effectiveEnd: iso(NOW - 2 * H) })] };
+const FILE = { type: 'FeatureCollection', features: [feat('n1', 'XXAA'), feat('n2', 'XXBB'), feat('n3', 'YYCC'), feat('n4', 'XXDD', { effectiveEnd: iso(NOW - 2 * H) }), feat('n7', 'XXAA', { text: 'CHECKLIST\nYEAR=2026 0001', selectionCode: 'QKKKK' })] };
 
 function fetcher({ gz = true, delta = [], rel = false } = {}) {
   const calls = [];
@@ -43,7 +43,7 @@ test('lesingen finner objektene i lista, også med klammer og anførselstegn i t
   const stream = new ReadableStream({ start(c) { chunks.forEach((x) => c.enqueue(x)); c.close(); } });
   const got = [];
   await scanArrayObjects(stream, (o) => got.push(JSON.parse(o).properties.coreNOTAMData.notam.id));
-  assert.deepEqual(got, ['n1', 'n2', 'n3', 'n4']);
+  assert.deepEqual(got, ['n1', 'n2', 'n3', 'n4', 'n7']);
 });
 
 test('en NOTAM gjøres om, og bare landene i oppsettet tas med', () => {
@@ -60,10 +60,10 @@ test('full henting fra en pakket fil, så endringer med overlapp, og utløpte og
   const env = await setup();
   const f = fetcher();
   const r = await sync(env, { now: NOW, fetcher: f });
-  assert.deepEqual([r.ok, r.kind, r.n, r.seen], [true, 'full', 3, 4]);
+  assert.deepEqual([r.ok, r.kind, r.n, r.seen], [true, 'full', 4, 5]);
   let q = await notams(env.AIRSPACE_DB, { locations: ['XXAA', 'XXBB', 'XXDD'], now: NOW });
   assert.equal(q.available, true);
-  assert.deepEqual(q.notams.map((x) => x.id).sort(), ['n1', 'n2'], 'n4 er utløpt');
+  assert.deepEqual(q.notams.map((x) => x.id).sort(), ['n1', 'n2'], 'n4 er utløpt, og sjekklista n7 vises ikke');
   assert.equal(q.stale, false);
   assert.deepEqual([q.credit, q.notice], [{ label: 'Prøvekilden', href: 'https://kilde.example.invalid/' }, 'Prøvemerknad.']);
 
