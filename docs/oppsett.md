@@ -78,6 +78,16 @@ hemmeligheten `NOTAM_KEY_TEST` eller `NOTAM_KEY_PROD` i miljøet `production`, p
 Workeren ved hver publisering. Adressene og hvilket miljø som brukes, står i `app_kv` «notam», aldri i repoet. NOTAM
 fra testmiljøet vises aldri som ekte NOTAM i sidene.
 
+Første steg er en måling av dekningen (`src/notam.js`): ett spørsmål per region i `firs`, sted i `locations` og punkt
+i `points`, med antall, regionene og når den nyeste ble endret. Den kjøres høyst én gang i døgnet, eller ved neste
+kjøring når `probeNow` er `true`, og lagres i `app_kv` «notam_probe».
+
+```json
+{ "use": "test", "test": { "token": "https://notam.example.invalid/auth/token", "api": "https://notam.example.invalid/api" },
+  "prod": { "token": "…", "api": "…" }, "firs": ["ENOR", "ESAA", "EFIN"], "locations": ["ENEV"],
+  "points": [{ "lat": 68.8, "lon": 16.5, "nm": 50 }], "probeNow": true }
+```
+
 ## Når noe er galt
 
 - `info()` over RPC-en (eller `/v1/info`) viser når hvert land sist ble hentet, land som feilet (`failed`), siste kjøring og sammendraget fra

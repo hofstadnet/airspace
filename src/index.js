@@ -2,6 +2,7 @@
 //
 // - scheduled: hver time hentes landene som er for gamle (src/refresh.js), og sammendraget sendes til statussiden
 //   (src/status.js, binding STATUS).
+// - NOTAM: foreløpig en måling av dekningen i kilden (src/notam.js), lagret i D1 og ikke vist noe sted.
 // - AirspaceApi: RPC for Flylogg og Været over service binding (src/api.js, contracts/rpc/AirspaceApi.json).
 // - fetch: det samme over nettet med token (src/http.js), for sider utenfor kontoen. Workeren har ingen adresse før
 //   routes legges inn i wrangler.jsonc.
@@ -12,6 +13,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { ensureSchema } from './store.js';
 import { report } from './status.js';
 import { refresh } from './refresh.js';
+import { probe, probeDue } from './notam.js';
 import * as api from './api.js';
 import { handle } from './http.js';
 
@@ -30,6 +32,11 @@ export default {
         await ensureSchema(env.AIRSPACE_DB);
         const r = await refresh(env, { now: event.scheduledTime });
         console.log(JSON.stringify({ msg: 'henting', ok: r.ok, fresh: !!r.fresh, error: r.error || null, countries: r.countries || null, control: r.control || null }));
+        // NOTAM: foreløpig bare målingen av dekningen (src/notam.js), høyst én gang i døgnet eller når det er bedt om det
+        if (await probeDue(env.AIRSPACE_DB, event.scheduledTime)) {
+          const p = await probe(env, { now: event.scheduledTime });
+          console.log(JSON.stringify({ msg: 'notam-måling', ok: p.ok, error: p.error || null, asks: (p.asks || []).map((a) => ({ ok: a.ok, n: a.n ?? null })) }));
+        }
         // Sammendraget til den felles statussiden (src/status.js)
         const s = await report(env, event.scheduledTime);
         if (!s.skipped && !s.ok) console.log(JSON.stringify({ msg: 'status', ok: false, error: s.error }));
