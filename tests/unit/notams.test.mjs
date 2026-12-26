@@ -1,0 +1,110 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { gzipSync } from 'node:zlib';
+import { fakeD1 } from '../support/d1.mjs';
+import { ensureSchema, putKv, getKv } from '../../src/store.js';
+import { sync, notams, scanArrayObjects, fromFeature, wanted } from '../../src/notams.js';
+
+const API = 'https://notam.example.invalid/api';
+const CFG = { use: 'prod', sync: true, show: true, prod: { token: 'https://notam.example.invalid/auth/token', api: API }, test: { token: 'https://notam.example.invalid/auth/token', api: API }, prefixes: ['XX'] };
+const H = 3600e3, NOW = Date.UTC(2026, 11, 26, 12);
+const iso = (t) => new Date(t).toISOString();
+const feat = (id, loc, extra = {}, fir = loc.slice(0, 2) + 'AA') => ({ type: 'Feature', properties: { coreNOTAMData: { notam: { id, number: '01/001', affectedFir: fir, icaoLocation: loc, effectiveStart: iso(NOW - H), effectiveEnd: iso(NOW + 24 * H), lastUpdated: iso(NOW - H), text: 'OPPDIKTET {} "[x]"', ...extra }, notamTranslation: [{ type: 'ICAO', formattedText: 'A) ' + loc }] } }, geometry: { type: 'GeometryCollection', geometries: [{ type: 'Point', coordinates: [10, 60] }] } });
+const FILE = { type: 'FeatureCollection', features: [feat('n1', 'XXAA'), feat('n2', 'XXBB'), feat('n3', 'YYCC'), feat('n4', 'XXDD', { effectiveEnd: iso(NOW - 2 * H) })] };
+
+function fetcher({ gz = true, delta = [] } = {}) {
+  const calls = [];
+  const f = async (url, init = {}) => {
+    calls.push(url);
+    const u = new URL(url);
+    if (u.pathname.endsWith('/auth/token')) return Response.json({ access_token: 't' });
+    if (u.pathname.endsWith('/v1/notams') && u.searchParams.get('classification')) return Response.json({ status: 'Success', data: { url: 'https://files.example.invalid/il.gz' } });
+    if (u.host === 'files.example.invalid') return new Response(gz ? gzipSync(JSON.stringify(FILE)) : JSON.stringify(FILE));
+    if (u.searchParams.get('lastUpdatedDate')) return Response.json({ status: 'Success', data: { geojson: delta } });
+    return new Response('nei', { status: 404 });
+  };
+  f.calls = calls;
+  return f;
+}
+async function setup(cfg = CFG) {
+  const db = fakeD1();
+  await ensureSchema(db);
+  await putKv(db, 'notam', cfg);
+  return { AIRSPACE_DB: db, NOTAM_KEY_PROD: 'id:s', NOTAM_KEY_TEST: 'id:s' };
+}
+
+test('lesingen finner objektene i lista, også med klammer og anførselstegn i tekst og over flere biter', async () => {
+  const s = JSON.stringify(FILE);
+  const chunks = [s.slice(0, 37), s.slice(37, 300), s.slice(300)].map((x) => new TextEncoder().encode(x));
+  const stream = new ReadableStream({ start(c) { chunks.forEach((x) => c.enqueue(x)); c.close(); } });
+  const got = [];
+  await scanArrayObjects(stream, (o) => got.push(JSON.parse(o).properties.coreNOTAMData.notam.id));
+  assert.deepEqual(got, ['n1', 'n2', 'n3', 'n4']);
+});
+
+test('en NOTAM gjøres om, og bare landene i oppsettet tas med', () => {
+  const x = fromFeature(feat('n1', 'XXAA'));
+  assert.equal(x.loc, 'XXAA');
+  assert.deepEqual(x.bb, [10, 60, 10, 60]);
+  assert.equal(x.icao, 'A) XXAA');
+  assert.equal(wanted(x, ['XX']), true);
+  assert.equal(wanted(fromFeature(feat('n3', 'YYCC')), ['XX']), false);
+  assert.equal(fromFeature(feat('p', 'XXAA', { effectiveEnd: 'PERM' })).ends, null);
+});
+
+test('full henting fra en pakket fil, så endringer med overlapp, og utløpte og kansellerte tas ikke med', async () => {
+  const env = await setup();
+  const f = fetcher();
+  const r = await sync(env, { now: NOW, fetcher: f });
+  assert.deepEqual([r.ok, r.kind, r.n, r.seen], [true, 'full', 3, 4]);
+  let q = await notams(env.AIRSPACE_DB, { locations: ['XXAA', 'XXBB', 'XXDD'], now: NOW });
+  assert.equal(q.available, true);
+  assert.deepEqual(q.notams.map((x) => x.id).sort(), ['n1', 'n2'], 'n4 er utløpt');
+  assert.equal(q.stale, false);
+
+  const g = fetcher({ delta: [feat('n5', 'XXEE'), feat('n2', 'XXBB', { cancelationDate: iso(NOW) }), feat('n6', 'YYZZ')] });
+  const d = await sync(env, { now: NOW + 5 * 60e3, fetcher: g });
+  assert.deepEqual([d.kind, d.changed, d.removed], ['delta', 1, 1]);
+  const since = new URL(g.calls.find((u) => u.includes('lastUpdatedDate'))).searchParams.get('lastUpdatedDate');
+  assert.equal(since, iso(NOW - 60e3).replace('.000Z', 'Z'), 'ett minutts overlapp');
+  q = await notams(env.AIRSPACE_DB, { locations: ['XXAA', 'XXBB', 'XXEE'], now: NOW + 5 * 60e3 });
+  assert.deepEqual(q.notams.map((x) => x.id).sort(), ['n1', 'n5']);
+  const box = await notams(env.AIRSPACE_DB, { bbox: [9, 59, 11, 61], now: NOW + 5 * 60e3 });
+  assert.equal(box.notams.length, 2);
+});
+
+test('etter et brudd på over 23 timer, og etter et døgn, hentes alt på nytt', async () => {
+  const env = await setup();
+  await sync(env, { now: NOW, fetcher: fetcher({ gz: false }) });
+  const f = fetcher();
+  const r = await sync(env, { now: NOW + 23.5 * H, fetcher: f });
+  assert.equal(r.kind, 'full');
+  assert.equal((await getKv(env.AIRSPACE_DB, 'notam_state')).value.gen, 2);
+  const { results } = await env.AIRSPACE_DB.prepare('SELECT DISTINCT gen FROM notams').all();
+  assert.deepEqual(results.map((x) => x.gen), [2]);
+});
+
+test('testdata, av og aldri hentet vises ikke, og gamle NOTAM sies fra om', async () => {
+  const test = await setup({ ...CFG, use: 'test' });
+  await sync(test, { now: NOW, fetcher: fetcher() });
+  const t = await notams(test.AIRSPACE_DB, { locations: ['XXAA'], now: NOW });
+  assert.deepEqual([t.available, t.reason, t.notams.length], [false, 'bare testdata', 0]);
+  const off = await setup({ ...CFG, show: false });
+  await sync(off, { now: NOW, fetcher: fetcher() });
+  assert.equal((await notams(off.AIRSPACE_DB, { locations: ['XXAA'], now: NOW })).available, false);
+  const never = await setup();
+  const n = await notams(never.AIRSPACE_DB, { locations: ['XXAA'], now: NOW });
+  assert.deepEqual([n.available, n.stale], [false, true]);
+  const env = await setup();
+  await sync(env, { now: NOW, fetcher: fetcher() });
+  assert.equal((await notams(env.AIRSPACE_DB, { locations: ['XXAA'], now: NOW + 40 * 60e3 })).stale, true);
+});
+
+test('feil hos kilden lagres uten å kaste, og uten sync er hentingen av', async () => {
+  const env = await setup();
+  const r = await sync(env, { now: NOW, fetcher: async () => new Response('nei', { status: 401 }) });
+  assert.deepEqual([r.ok, r.error], [false, 'tilgangen svarte 401']);
+  assert.equal((await getKv(env.AIRSPACE_DB, 'notam_last')).value.ok, false);
+  const off = await setup({ ...CFG, sync: false });
+  assert.equal((await sync(off, { now: NOW, fetcher: fetcher() })).skipped, 'av');
+});

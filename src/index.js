@@ -2,7 +2,7 @@
 //
 // - scheduled: hver time hentes landene som er for gamle (src/refresh.js), og sammendraget sendes til statussiden
 //   (src/status.js, binding STATUS).
-// - NOTAM: foreløpig en måling av dekningen i kilden (src/notam.js), lagret i D1 og ikke vist noe sted.
+// - NOTAM hvert 5. minutt (src/notams.js): endringer, og full henting én gang i døgnet. Vises bare fra produksjon.
 // - AirspaceApi: RPC for Flylogg og Været over service binding (src/api.js, contracts/rpc/AirspaceApi.json).
 // - fetch: det samme over nettet med token (src/http.js), for sider utenfor kontoen. Workeren har ingen adresse før
 //   routes legges inn i wrangler.jsonc.
@@ -14,8 +14,12 @@ import { ensureSchema } from './store.js';
 import { report } from './status.js';
 import { refresh } from './refresh.js';
 import { probe, probeDue } from './notam.js';
+import { sync as notamSync } from './notams.js';
+import { box } from './contract.js';
 import * as api from './api.js';
 import { handle } from './http.js';
+
+const NOTAM_CRON = '*/5 * * * *'; // samme som i wrangler.jsonc
 
 export default {
   async fetch(req, env) {
@@ -27,6 +31,15 @@ export default {
     }
   },
   async scheduled(event, env, ctx) {
+    // Hvert 5. minutt: NOTAM (src/notams.js). Ellers: luftrommet hver time.
+    if (event.cron === NOTAM_CRON) {
+      ctx.waitUntil((async () => {
+        const r = await notamSync(env, { now: event.scheduledTime });
+        if (!r.skipped) console.log(JSON.stringify({ msg: 'notam', ok: r.ok, kind: r.kind || null, n: r.n ?? null, error: r.error || null }));
+        if (r.kind === 'full' || r.ok === false) { const s = await report(env, event.scheduledTime); if (!s.skipped && !s.ok) console.log(JSON.stringify({ msg: 'status', ok: false, error: s.error })); }
+      })());
+      return;
+    }
     ctx.waitUntil((async () => {
       try {
         await ensureSchema(env.AIRSPACE_DB);
@@ -52,4 +65,16 @@ export class AirspaceApi extends WorkerEntrypoint {
   zones(args) { return api.zones(this.env.AIRSPACE_DB, args); }
   at(args) { return api.at(this.env.AIRSPACE_DB, args); }
   info() { return api.info(this.env.AIRSPACE_DB); }
+  // NOTAM for steder, regioner og et område. Gir available: false til NOTAM er hentet fra produksjon og slått på.
+  async notams(args = {}) {
+    try {
+      const b = args.bbox ? box(args.bbox) : undefined;
+      const list = (v) => (Array.isArray(v) ? v.map((x) => String(x).toUpperCase()) : []);
+      return { ok: true, ...(await api.notams(this.env.AIRSPACE_DB, { bbox: b, locations: list(args.locations), firs: list(args.firs) })) };
+    } catch (e) {
+      if (e?.contract) return { ok: false, error: e.message };
+      console.log(JSON.stringify({ msg: 'notam-oppslag', ok: false, error: e?.name || 'Error' }));
+      return { ok: false, error: 'feil i tjenesten' };
+    }
+  }
 }

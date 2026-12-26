@@ -71,7 +71,7 @@ Hentingen kjører hver time. Et land som feiler, prøves igjen tidligst etter 6 
 den startes med en gang ved å publisere på nytt (Actions → Build → Run workflow) og vente på neste kjøring, eller
 lokalt med `curl "http://localhost:4344/__scheduled"` under `npm run dev`.
 
-## NOTAM (under arbeid)
+## NOTAM
 
 NOTAM blir en egen del av tjenesten. Nøklene lagres med `scripts/notam-keys.ps1 -Env test` (eller `-Env prod`) som
 hemmeligheten `NOTAM_KEY_TEST` eller `NOTAM_KEY_PROD` i miljøet `production`, på formen `KEY:SECRET`, og sendes til
@@ -85,8 +85,24 @@ kjøring når `probeNow` er `true`, og lagres i `app_kv` «notam_probe».
 ```json
 { "use": "test", "test": { "token": "https://notam.example.invalid/auth/token", "api": "https://notam.example.invalid/api" },
   "prod": { "token": "…", "api": "…" }, "firs": ["ENOR", "ESAA", "EFIN"], "locations": ["ENEV"],
-  "points": [{ "lat": 68.8, "lon": 16.5, "nm": 50 }], "probeNow": true }
+  "points": [{ "lat": 68.8, "lon": 16.5, "nm": 50 }], "probeNow": true, "sync": true, "show": false, "prefixes": ["EN", "ES", "EF"] }
 ```
+
+Hentingen (`src/notams.js`, hvert 5. minutt når `sync` er `true`):
+
+- **Full henting** én gang i døgnet: hele klassen INTERNATIONAL som én fil, lest bit for bit. Bare NOTAM der stedet
+  eller regionen begynner med et prefiks i `prefixes`, lagres, som en ny generasjon i tabellen `notams`. Den byttes inn
+  først når fila er lest ferdig. Full henting gjøres også når siste endringshenting er over 23 timer gammel, fordi
+  kilden bare ser 24 timer tilbake, og når `use` er byttet.
+- **Endringer** ellers: alt som er endret siden forrige henting, med ett minutts overlapp. Kansellerte fjernes.
+  Utløpte kommer ikke med i endringene. Oppslaget tar bare med NOTAM som fortsatt gjelder ut fra sluttiden, og de
+  fjernes ved neste fulle henting.
+- `app_kv` «notam_state» har generasjonen og tidene, «notam_last» siste kjøring. Statussiden får jobben `notam`
+  (sen etter 30 minutter).
+
+Oppslaget `notams({ bbox, locations, firs })` gir `available: false` med en grunn til `show` er `true` og `use` er
+`prod`. Da skal sidene si at NOTAM mangler, aldri at det ikke finnes noen. `updatedAt` og `stale` (over 30 minutter
+gammelt) skal alltid vises.
 
 ## Når noe er galt
 
