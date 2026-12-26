@@ -50,13 +50,19 @@ oppdiktet.
   hentet over noen timer uten å gå over grensen for kall i Workers.
 - `auth`: `{ "header": "<navn>" }` eller `{ "query": "<navn>" }`. Nøkkelen er `SOURCE_KEY`.
 
-`control`: kontrollkilden (valgfri). Den vises aldri, men merker soner der kildene er uenige.
+`control`: kontrollkilden (valgfri). Den merker soner der kildene er uenige (`check`), og ved uenighet om nedre grense
+gjelder den laveste til det er avklart.
 
 ```json
-{ "url": "https://control.example.invalid/zones.geojson", "format": "props-m", "countries": ["NO"] }
+{ "url": "https://control.example.invalid/zones.geojson", "format": "props-m", "countries": ["NO"],
+  "addMissing": true, "credit": { "label": "<navn>", "href": "https://control.example.invalid/" } }
 ```
 
-- `format: props-m`: GeoJSON med `name`, `class` og `from (m amsl)` i egenskapene.
+- `format: props-m`: GeoJSON med `name`, `class`, `from (m amsl)` og `to (m amsl)` i egenskapene.
+- `addMissing`: med `true` tas soner som bare finnes i kontrollkilden, med som ubekreftede (`unconfirmed`), og appene
+  merker dem «Ubekreftet, sjekk AIP». Sett `false` (eller fjern feltet) for å slå det av. Det gjelder fra neste
+  henting av landet.
+- `credit`: krediteringen for kontrollkilden. Den kommer som `controlCredit` i svar som har ubekreftede soner.
 
 `tokens`: tokenene for `/v1/` (valgfri): `{ "<navn>": "<SHA-256 av tokenet i hex>" }`. Selve tokenet gis til den som
 skal bruke det, og står ikke noe sted her.

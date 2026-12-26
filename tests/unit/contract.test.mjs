@@ -17,7 +17,7 @@ test('metodene i kontrakten finnes, og sonene har feltene den lover', async () =
   await refresh({ AIRSPACE_DB: db, SOURCE_KEY: 'k' }, { now: 5, fetcher: fakeFetch({ 'https://source.example.invalid/api/zones': page(items) }) });
   const r = await api.zones(db, { bbox: [15, 67, 17, 69] });
   for (const k of Object.keys(spec.common)) assert.ok(k in r, k);
-  const optional = new Set(['check']);
+  const optional = new Set(['check', 'unconfirmed']);
   for (const z of r.zones) {
     for (const k of Object.keys(spec.zone)) if (!optional.has(k)) assert.ok(k in z, k);
     for (const k of Object.keys(z)) assert.ok(k in spec.zone, `${k} står ikke i kontrakten`);

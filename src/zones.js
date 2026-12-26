@@ -112,7 +112,7 @@ export const zonesAt = (zones, lat, lon) => zones.filter((z) => inBox(z.bb, lat,
 // terrenget, så de tas med som de er og merkes.
 export function ceilingAt(zones, lat, lon) {
   const z = zonesAt(zones, lat, lon).find((x) => CONTROLLED.has(x.type) && x.cls && x.cls !== 'G');
-  return z ? { m: z.lo, gnd: z.loGnd, name: z.name, type: z.type, cls: z.cls, id: z.id } : null;
+  return z ? { m: z.lo, gnd: z.loGnd, name: z.name, type: z.type, cls: z.cls, id: z.id, unconfirmed: !!z.unconfirmed } : null;
 }
 
 export const overlaps = (bb, box) => bb[2] >= box[0] && bb[0] <= box[2] && bb[3] >= box[1] && bb[1] <= box[3];
