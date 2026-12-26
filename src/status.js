@@ -60,14 +60,14 @@ function jobDetail(state, ran, cur, now) {
 // NOTAM: endringene skal være under 30 minutter gamle (src/notams.js henter hvert 5. minutt)
 const NOTAM_LATE = 30 * 60e3;
 function notamJob(state, last, now) {
-  if (!state?.deltaAt) return 'never';
-  if (now - state.deltaAt > NOTAM_LATE) return 'late';
+  if (!(state?.syncAt ?? state?.deltaAt)) return 'never';
+  if (now - (state.syncAt ?? state.deltaAt) > NOTAM_LATE) return 'late';
   return last && !last.ok ? 'failed' : 'ok';
 }
 function notamDetail(state, last, now) {
   const iso = (t) => (Number.isFinite(t) ? new Date(t).toISOString() : null);
   const next = new Date(now); next.setUTCSeconds(0, 0); next.setUTCMinutes(next.getUTCMinutes() + 5 - (next.getUTCMinutes() % 5));
-  return { id: 'notam', state: notamJob(state, last, now), last_at: iso(last?.at), ok_at: iso(state?.deltaAt), next_at: next.toISOString(), ms: null,
+  return { id: 'notam', state: notamJob(state, last, now), last_at: iso(last?.at), ok_at: iso(state?.syncAt ?? state?.deltaAt), next_at: next.toISOString(), ms: null,
     n: Number.isInteger(state?.n) ? state.n : null, every_h: 0.08, error: last && !last.ok ? 'henting feilet' : null };
 }
 

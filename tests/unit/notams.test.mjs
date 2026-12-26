@@ -70,7 +70,7 @@ test('full henting fra en pakket fil, så endringer med overlapp, og utløpte og
   const d = await sync(env, { now: NOW + 5 * 60e3, fetcher: g });
   assert.deepEqual([d.kind, d.changed, d.removed], ['delta', 1, 1]);
   const since = new URL(g.calls.find((u) => u.includes('lastUpdatedDate'))).searchParams.get('lastUpdatedDate');
-  assert.equal(since, iso(NOW - 60e3).replace('.000Z', 'Z'), 'ett minutts overlapp');
+  assert.equal(since, iso(NOW - H - 60e3).replace('.000Z', 'Z'), 'fra den nyeste endringen i fila, med ett minutts overlapp');
   q = await notams(env.AIRSPACE_DB, { locations: ['XXAA', 'XXBB', 'XXEE'], now: NOW + 5 * 60e3 });
   assert.deepEqual(q.notams.map((x) => x.id).sort(), ['n1', 'n5']);
   const box = await notams(env.AIRSPACE_DB, { bbox: [9, 59, 11, 61], now: NOW + 5 * 60e3 });
