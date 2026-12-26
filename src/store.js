@@ -6,7 +6,9 @@
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS app_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, at INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS zones (country TEXT NOT NULL, gen INTEGER NOT NULL, id TEXT NOT NULL, x0 REAL NOT NULL, y0 REAL NOT NULL, x1 REAL NOT NULL, y1 REAL NOT NULL, lo INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (country, gen, id))',
-  'CREATE INDEX IF NOT EXISTS zones_box ON zones (country, gen, x0, x1)',
+  // Oppslaget spør bare på området (zonesIn), så indeksen starter med vestkanten
+  'DROP INDEX IF EXISTS zones_box',
+  'CREATE INDEX IF NOT EXISTS zones_area ON zones (x0, x1, y0, y1)',
 ];
 // Én gang per database og isolat
 const ready = new WeakMap();
