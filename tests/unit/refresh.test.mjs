@@ -158,3 +158,51 @@ test('uten addMissing tas ingen soner fra kontrollkilden med', async () => {
   await refresh(env, { now: 1, fetcher: fakeFetch(routes()) });
   assert.equal((await api.zones(env.AIRSPACE_DB, { bbox: [17.5, 68.5, 18.5, 69.5] })).zones.length, 0);
 });
+
+test('dekningen: ingenting hentet, full uten treff, utenfor alle land, gammel og avkortet', async () => {
+  const env = await setup();
+  const empty = await api.zones(env.AIRSPACE_DB, { bbox: [15.5, 67.5, 16.5, 68.5] });
+  assert.deepEqual([empty.coverage, empty.zones.length], ['none', 0], 'før første henting');
+  await refresh(env, { now: Date.now(), fetcher: fakeFetch(routes()) });
+  const none = await api.zones(env.AIRSPACE_DB, { bbox: [16.3, 68.3, 16.35, 68.35], maxLo: -1 });
+  assert.equal(none.zones.length, 0);
+  assert.equal(none.coverage, 'full', 'inne i det hentede landet, uten soner');
+  assert.equal((await api.zones(env.AIRSPACE_DB, { bbox: [100, 10, 101, 11] })).coverage, 'unknown');
+  const cur = (await getKv(env.AIRSPACE_DB, 'current')).value;
+  cur.NO.at = Date.now() - 90 * 864e5;
+  await putKv(env.AIRSPACE_DB, 'current', cur);
+  const old = await api.zones(env.AIRSPACE_DB, { bbox: [15.5, 67.5, 16.5, 68.5] });
+  assert.deepEqual([old.coverage, old.old], ['partial', true]);
+  const pt = await api.at(env.AIRSPACE_DB, { lat: 68.07, lon: 16.07 });
+  assert.equal(pt.coverage, 'partial');
+});
+
+test('avkortet svar sies fra om, og bare gjeldende generasjon teller før grensen', async () => {
+  const { zonesIn, replaceCountry } = await import('../../src/store.js');
+  const env = await setup();
+  const db = env.AIRSPACE_DB;
+  const z = (id, lo) => ({ id, country: 'NO', lo, bb: [16, 68, 16.1, 68.1], poly: [[16, 68], [16.1, 68], [16.1, 68.1]] });
+  await replaceCountry(db, 'NO', [z('a', 10), z('b', 20), z('c', 30)], 1);
+  // En gammel generasjon med lavere grenser som ikke er slettet, skal ikke fortrenge den gjeldende
+  await db.prepare("INSERT INTO zones (country, gen, id, x0, y0, x1, y1, lo, data) VALUES ('NO', 99, 'gammel', 16, 68, 16.1, 68.1, 0, '{}')").run();
+  const two = await zonesIn(db, [15, 67, 17, 69], { limit: 2 });
+  assert.deepEqual(two.map((x) => x.id), ['a', 'b']);
+  assert.equal(two.truncated, true);
+  const all = await zonesIn(db, [15, 67, 17, 69], { limit: 3 });
+  assert.equal(all.truncated, false);
+});
+
+test('et land med flere sider enn det er igjen av budsjettet, hentes helt ved neste kjøring', async () => {
+  const db = fakeD1();
+  await ensureSchema(db);
+  await putKv(db, 'source', { ...SOURCE, countries: ['NO', 'SE'], pagesPerRun: 2 });
+  const env = { AIRSPACE_DB: db, SOURCE_KEY: 'k' };
+  const f = fakeFetch({ 'https://source.example.invalid/api/zones': (u) => (u.searchParams.get('country') === 'SE' ? page(items.slice(0, 1), Number(u.searchParams.get('page')), 2) : page(items)) });
+  const r = await refresh(env, { now: 1, fetcher: f });
+  assert.equal(r.countries.NO.ok, true);
+  assert.equal(r.countries.SE, undefined, 'Sverige er ikke hentet halvt');
+  assert.equal(r.left, 1);
+  assert.equal(f.calls.length, 2, 'én side for Norge og første side for Sverige');
+  const r2 = await refresh(env, { now: 2, fetcher: f });
+  assert.equal(r2.countries.SE.ok, true);
+});

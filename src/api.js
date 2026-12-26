@@ -2,6 +2,7 @@
 // Alle gir { ok: true, … } eller { ok: false, error } uten å kaste.
 import { ensureSchema, getKv, current, zonesIn } from './store.js';
 import { zonesAt, ceilingAt, overlaps } from './zones.js';
+import { MAX_AGE, MORE_AGE } from './refresh.js';
 import { box, point, NOTICE, MAX_BOX } from './contract.js';
 
 const s = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
@@ -22,6 +23,27 @@ const oldest = (cur, zones) => {
 };
 const strip = ({ poly, bb, ...z }) => z;
 
+// Hvor godt et område er dekket, så appene aldri sier «ingen soner» når de ikke vet:
+//   none     ingenting er hentet ennå
+//   unknown  ingen hentede land dekker området (et land som ikke er hentet, eller hav langt fra land)
+//   partial  svaret er avkortet, eller et land i området er gammelt eller feilet sist
+//   full     ellers
+// old: et land i området er mer enn dobbelt så gammelt som det skal være.
+export function coverage({ cur, failed = {}, priority = [], box, zones = [], truncated = false, now = Date.now() }) {
+  if (!Object.keys(cur).length) return { coverage: 'none', truncated, old: false };
+  const over = new Set(zones.map((z) => z.country));
+  for (const [c, v] of Object.entries(cur)) if (Array.isArray(v?.box) && overlaps(v.box, box)) over.add(c);
+  if (!over.size) return { coverage: 'unknown', truncated, old: false };
+  const old = [...over].some((c) => !cur[c]?.at || now - cur[c].at > 2 * (priority.includes(c) ? MAX_AGE : MORE_AGE));
+  const bad = [...over].some((c) => failed[c] && (!cur[c]?.at || failed[c].at > cur[c].at));
+  return { coverage: truncated || old || bad ? 'partial' : 'full', truncated, old };
+}
+async function coverageFor(db, cur, box, zones) {
+  const [failed, source] = await Promise.all([getKv(db, 'failed'), getKv(db, 'source')]);
+  const priority = Array.isArray(source?.value?.countries) ? source.value.countries : [];
+  return coverage({ cur, failed: failed?.value || {}, priority, box, zones, truncated: !!zones.truncated });
+}
+
 async function run(db, fn) {
   try {
     await ensureSchema(db);
@@ -36,17 +58,20 @@ async function run(db, fn) {
 }
 
 // Sonene som overlapper et område. bbox: [vest, sør, øst, nord] i grader, høyst MAX_BOX hver vei.
-export const zones = (db, { bbox, maxLo } = {}) => run(db, async () => {
+export const zones = (db, { bbox, maxLo } = {}) => run(db, async (cur) => {
   const b = box(bbox);
   const lim = maxLo == null || maxLo === '' ? undefined : Number(maxLo);
-  return { zones: (await zonesIn(db, b, { maxLo: Number.isFinite(lim) ? lim : undefined })).filter((z) => overlaps(z.bb, b)) };
+  const found = await zonesIn(db, b, { maxLo: Number.isFinite(lim) ? lim : undefined });
+  const zones = found.filter((z) => overlaps(z.bb, b));
+  zones.truncated = found.truncated;
+  return { zones, ...(await coverageFor(db, cur, b, zones)) };
 });
 
 // Sonene over et punkt (uten omriss) og laveste tak i kontrollert luftrom der
-export const at = (db, { lat, lon } = {}) => run(db, async () => {
-  const p = point(lat, lon);
-  const near = await zonesIn(db, [p.lon, p.lat, p.lon, p.lat]);
-  return { zones: zonesAt(near, p.lat, p.lon).map(strip), ceiling: ceilingAt(near, p.lat, p.lon) };
+export const at = (db, { lat, lon } = {}) => run(db, async (cur) => {
+  const p = point(lat, lon), b = [p.lon, p.lat, p.lon, p.lat];
+  const near = await zonesIn(db, b);
+  return { zones: zonesAt(near, p.lat, p.lon).map(strip), ceiling: ceilingAt(near, p.lat, p.lon), ...(await coverageFor(db, cur, b, near)) };
 });
 
 // Hvor ferske dataene er per land, siste henting og sammendraget fra kontrollen (for status og feilsøking)

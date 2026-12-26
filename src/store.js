@@ -35,17 +35,24 @@ export async function replaceCountry(db, country, zones, now = Date.now()) {
     .bind(country, gen, z.id, z.bb[0], z.bb[1], z.bb[2], z.bb[3], z.lo, JSON.stringify(z)));
   await db.prepare('DELETE FROM zones WHERE country = ? AND gen = ?').bind(country, gen).run();
   for (let i = 0; i < rows.length; i += 50) await db.batch(rows.slice(i, i + 50));
-  const next = { ...(await current(db)), [country]: { gen, at: now, n: zones.length } };
+  // Utstrekningen av sonene i landet, så et oppslag kan si om området er dekket (api.js)
+  const box = zones.length ? zones.reduce((b, z) => [Math.min(b[0], z.bb[0]), Math.min(b[1], z.bb[1]), Math.max(b[2], z.bb[2]), Math.max(b[3], z.bb[3])], [180, 90, -180, -90]) : null;
+  const next = { ...(await current(db)), [country]: { gen, at: now, n: zones.length, box } };
   await putKv(db, 'current', next, now);
   await db.prepare('DELETE FROM zones WHERE country = ? AND gen <> ?').bind(country, gen).run();
   return next[country];
 }
 
-// Sonene som overlapper et område [vest, sør, øst, nord], med nedre grense under maxLo meter
-export async function zonesIn(db, box, { maxLo = 100000, limit = 2000 } = {}) {
-  const cur = await current(db);
-  // Bare området i spørringen (D1 tar høyst 100 parametere), og generasjonen som gjelder for hvert land etterpå
-  const { results } = await db.prepare('SELECT country, gen, data FROM zones WHERE x1 >= ? AND x0 <= ? AND y1 >= ? AND y0 <= ? AND lo <= ? ORDER BY lo LIMIT ?')
-    .bind(box[0], box[2], box[1], box[3], maxLo, limit * 2).all();
-  return results.filter((r) => cur[r.country]?.gen === r.gen).slice(0, limit).map((r) => JSON.parse(r.data));
+// Sonene som overlapper et område [vest, sør, øst, nord], med nedre grense under maxLo meter. Bare generasjonen som
+// gjelder for hvert land, valgt i spørringen før grensen, så gamle rader aldri fortrenger gjeldende. truncated sier at
+// det var flere enn limit.
+export const LIMIT = 2000;
+export async function zonesIn(db, box, { maxLo = 100000, limit = LIMIT } = {}) {
+  const { results } = await db.prepare(`SELECT z.data FROM zones z
+      JOIN json_each((SELECT v FROM app_kv WHERE k = 'current')) c ON c.key = z.country AND json_extract(c.value, '$.gen') = z.gen
+      WHERE z.x1 >= ? AND z.x0 <= ? AND z.y1 >= ? AND z.y0 <= ? AND z.lo <= ? ORDER BY z.lo LIMIT ?`)
+    .bind(box[0], box[2], box[1], box[3], maxLo, limit + 1).all();
+  const zones = results.slice(0, limit).map((r) => JSON.parse(r.data));
+  zones.truncated = results.length > limit;
+  return zones;
 }
