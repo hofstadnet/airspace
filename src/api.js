@@ -79,3 +79,4 @@ export const info = (db) => run(db, async (cur) => {
   const [check, last, failed] = await Promise.all([getKv(db, 'check'), getKv(db, 'last'), getKv(db, 'failed')]);
   return { countries: cur, failed: failed?.value || {}, check: check?.value || {}, last: last?.value || null };
 });
+export { notams } from './notams.js';

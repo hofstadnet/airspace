@@ -1,0 +1,229 @@
+// NOTAM: henting, lagring og oppslag. Oppsettet og nøklene er de samme som for målingen (src/notam.js).
+//
+// - Full henting (sync «full»): hele klassen INTERNATIONAL som én fil, lest bit for bit, så bare NOTAM for landene i
+//   oppsettet (prefixes, f.eks. EN, ES, EF) lagres. Lagres som en ny generasjon som byttes inn når den er komplett, så
+//   et oppslag aldri ser en halv henting. Én gang i døgnet, og alltid når siste endringshenting er over 23 timer gammel
+//   (kilden ser bare 24 timer tilbake).
+// - Endringer (sync «delta»): alt som er endret siden forrige henting, med ett minutts overlapp. Hvert 5. minutt.
+//   Nye og endrede NOTAM legges inn, kansellerte fjernes. Utløpte NOTAM kommer ikke med i endringene: oppslaget tar
+//   bare med NOTAM som fortsatt gjelder (sluttiden), og de fjernes ved neste fulle henting.
+// - Oppslag (notams()): bare når «show» er true i oppsettet og miljøet er produksjon. NOTAM fra testmiljøet vises
+//   aldri som ekte. Svaret sier alltid når NOTAM sist ble oppdatert, og om det er for gammelt.
+import { getKv, putKv } from './store.js';
+import { notamConfig, getToken, NotamError } from './notam.js';
+
+export const FULL_AGE = 24 * 3600e3;
+export const DELTA_MAX = 23 * 3600e3; // eldre enn dette: full henting i stedet
+export const OVERLAP = 60e3;
+export const STALE = 30 * 60e3; // eldre enn dette: siden sier at NOTAM kan være utdatert
+const MAX_NOTAMS = 20000;
+
+const SCHEMA = [
+  'CREATE TABLE IF NOT EXISTS notams (gen INTEGER NOT NULL, id TEXT NOT NULL, fir TEXT, loc TEXT, starts INTEGER, ends INTEGER, x0 REAL, y0 REAL, x1 REAL, y1 REAL, data TEXT NOT NULL, PRIMARY KEY (gen, id))',
+  'CREATE INDEX IF NOT EXISTS notams_loc ON notams (gen, loc)',
+  'CREATE INDEX IF NOT EXISTS notams_fir ON notams (gen, fir)',
+];
+const ready = new WeakMap();
+export async function ensureNotamSchema(db) {
+  if (!ready.has(db)) ready.set(db, db.batch(SCHEMA.map((s) => db.prepare(s))).catch((e) => { ready.delete(db); throw e; }));
+  return ready.get(db);
+}
+
+const ms = (v) => { const t = Date.parse(v || ''); return Number.isFinite(t) ? t : null; };
+const code = (v) => (typeof v === 'string' && /^[A-Z0-9]{3,4}$/.test(v) ? v : null);
+const text = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, n) : null);
+
+function coordsOf(g, out = []) {
+  if (!g || typeof g !== 'object') return out;
+  if (Array.isArray(g.geometries)) for (const x of g.geometries) coordsOf(x, out);
+  const walk = (c) => { if (Array.isArray(c) && typeof c[0] === 'number') { if (Number.isFinite(c[0]) && Number.isFinite(c[1])) out.push(c); } else if (Array.isArray(c)) c.forEach(walk); };
+  walk(g.coordinates);
+  return out;
+}
+
+/** En NOTAM fra kilden (en Feature i GeoJSON) til vårt format, eller null. */
+export function fromFeature(f) {
+  const core = f?.properties?.coreNOTAMData, n = core?.notam;
+  if (!n || typeof n !== 'object') return null;
+  const id = String(n.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
+  if (!id) return null;
+  const icao = (core.notamTranslation || []).find((t) => t?.type === 'ICAO')?.formattedText;
+  const pts = coordsOf(f.geometry);
+  const bb = pts.length ? pts.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]) : null;
+  return {
+    id, series: text(n.series, 4), number: text(n.number, 12), type: text(n.type, 2),
+    fir: code(n.affectedFir), loc: code(n.icaoLocation) || code(n.location),
+    issued: ms(n.issued), updated: ms(n.lastUpdated), starts: ms(n.effectiveStart),
+    ends: /^PERM/i.test(String(n.effectiveEnd || '')) ? null : ms(n.effectiveEnd), estimated: n.estimated === true || n.estimated === 'true',
+    cancelled: ms(n.cancelationDate),
+    schedule: text(n.schedule, 200), lower: text(n.lowerLimit, 12), upper: text(n.upperLimit, 12),
+    qcode: text(n.selectionCode, 8), scope: text(n.scope, 4), purpose: text(n.purpose, 4), traffic: text(n.traffic, 4),
+    text: text(n.text, 4000), icao: text(icao, 6000), bb,
+  };
+}
+
+// Om NOTAM-en hører til landene i oppsettet (ICAO-prefiks på stedet eller regionen)
+export const wanted = (x, prefixes) => prefixes.some((p) => (x.loc && x.loc.startsWith(p)) || (x.fir && x.fir.startsWith(p)));
+
+/**
+ * Leser objektene i en lang JSON-strøm som ligger rett i en liste (som features i GeoJSON), ett om gangen, uten å holde
+ * hele fila i minnet. onObject får teksten til hvert objekt.
+ */
+export async function scanArrayObjects(stream, onObject) {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+  const stack = []; // '[' eller '{'
+  let inStr = false, esc = false, cap = null, capDepth = -1;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    let from = 0;
+    for (let i = 0; i < value.length; i++) {
+      const ch = value[i];
+      if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{' || ch === '[') {
+        if (ch === '{' && cap === null && stack[stack.length - 1] === '[') { cap = ''; from = i; capDepth = stack.length; }
+        stack.push(ch);
+      } else if (ch === '}' || ch === ']') {
+        stack.pop();
+        if (ch === '}' && cap !== null && stack.length === capDepth) {
+          const s = cap + value.slice(from, i + 1);
+          cap = null; capDepth = -1;
+          await onObject(s);
+        }
+      }
+    }
+    if (cap !== null) { cap += value.slice(from); from = 0; if (cap.length > 2e6) throw new NotamError('en NOTAM er for stor'); }
+  }
+}
+
+// Strømmen fra en fil som kan være pakket med gzip
+async function maybeGunzip(res) {
+  const reader = res.body.getReader();
+  const first = await reader.read();
+  const head = first.value || new Uint8Array();
+  const rest = new ReadableStream({
+    start(c) { if (head.length) c.enqueue(head); },
+    async pull(c) { const { value, done } = await reader.read(); if (done) c.close(); else c.enqueue(value); },
+    cancel() { reader.cancel(); },
+  });
+  return head[0] === 0x1f && head[1] === 0x8b ? rest.pipeThrough(new DecompressionStream('gzip')) : rest;
+}
+
+async function api(cfg, token, params, { fetcher }) {
+  const u = new URL(cfg.api.toString().replace(/\/$/, '') + '/v1/notams');
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
+  const r = await fetcher(u.toString(), { headers: { Authorization: `Bearer ${token}`, nmsResponseFormat: 'GEOJSON', Accept: 'application/json' }, signal: AbortSignal.timeout(60000) });
+  if (r.status === 429) { await r.body?.cancel?.(); throw new NotamError('for mange kall (429)'); }
+  if (!r.ok) { await r.body?.cancel?.(); throw new NotamError(`svarte ${r.status}`); }
+  return r;
+}
+
+const insert = (db, gen, x) => db.prepare('INSERT INTO notams (gen, id, fir, loc, starts, ends, x0, y0, x1, y1, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (gen, id) DO UPDATE SET fir = excluded.fir, loc = excluded.loc, starts = excluded.starts, ends = excluded.ends, x0 = excluded.x0, y0 = excluded.y0, x1 = excluded.x1, y1 = excluded.y1, data = excluded.data')
+  .bind(gen, x.id, x.fir, x.loc, x.starts, x.ends, x.bb?.[0] ?? null, x.bb?.[1] ?? null, x.bb?.[2] ?? null, x.bb?.[3] ?? null, JSON.stringify(x));
+
+/** Full henting: hele klassen som én fil, bare landene i oppsettet, som ny generasjon. */
+export async function fullSync(env, cfg, token, { now = Date.now(), fetcher = fetch } = {}) {
+  const db = env.AIRSPACE_DB;
+  const r = await api(cfg, token, { classification: 'INTERNATIONAL' }, { fetcher });
+  const j = await r.json().catch(() => null);
+  const ref = j?.data?.url;
+  if (typeof ref !== 'string' || !ref) throw new NotamError('fikk ingen adresse til fila');
+  const url = new URL(ref, cfg.api.toString().replace(/\/?$/, '/'));
+  if (url.protocol !== 'https:') throw new NotamError('adressen til fila er ikke https');
+  const sameHost = url.host === cfg.api.host;
+  const file = await fetcher(url.toString(), { headers: sameHost ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(120000) });
+  if (!file.ok || !file.body) { await file.body?.cancel?.(); throw new NotamError(`fila svarte ${file.status}`); }
+
+  const state = (await getKv(db, 'notam_state'))?.value || {};
+  const gen = (state.gen || 0) + 1;
+  await db.prepare('DELETE FROM notams WHERE gen = ?').bind(gen).run();
+  let seen = 0, kept = 0, batch = [];
+  const flush = async () => { if (batch.length) { await db.batch(batch); batch = []; } };
+  await scanArrayObjects(await maybeGunzip(file), async (s) => {
+    let f; try { f = JSON.parse(s); } catch { return; }
+    const x = fromFeature(f);
+    if (!x) return;
+    seen++;
+    if (!wanted(x, cfg.prefixes) || x.cancelled) return;
+    if (++kept > MAX_NOTAMS) throw new NotamError('for mange NOTAM');
+    batch.push(insert(db, gen, x));
+    if (batch.length >= 50) await flush();
+  });
+  await flush();
+  if (!seen) throw new NotamError('fila hadde ingen NOTAM');
+  const next = { ...state, gen, fullAt: now, deltaAt: now, n: kept, seen, use: cfg.use };
+  await putKv(db, 'notam_state', next, now);
+  await db.prepare('DELETE FROM notams WHERE gen <> ?').bind(gen).run();
+  return { kind: 'full', n: kept, seen };
+}
+
+/** Endringer siden forrige henting, med overlapp. */
+export async function deltaSync(env, cfg, token, { now = Date.now(), fetcher = fetch } = {}) {
+  const db = env.AIRSPACE_DB;
+  const state = (await getKv(db, 'notam_state'))?.value || {};
+  const since = new Date(state.deltaAt - OVERLAP).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const r = await api(cfg, token, { lastUpdatedDate: since }, { fetcher });
+  const j = await r.json().catch(() => null);
+  const list = Array.isArray(j?.data?.geojson) ? j.data.geojson : [];
+  let up = 0, gone = 0;
+  const stmts = [];
+  for (const f of list) {
+    const x = fromFeature(f);
+    if (!x || !wanted(x, cfg.prefixes)) continue;
+    if (x.cancelled && x.cancelled <= now) { stmts.push(db.prepare('DELETE FROM notams WHERE gen = ? AND id = ?').bind(state.gen, x.id)); gone++; } else { stmts.push(insert(db, state.gen, x)); up++; }
+  }
+  for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+  const n = (await db.prepare('SELECT count(*) AS n FROM notams WHERE gen = ?').bind(state.gen).first())?.n ?? null;
+  await putKv(db, 'notam_state', { ...state, deltaAt: now, n }, now);
+  return { kind: 'delta', changed: up, removed: gone, n };
+}
+
+/** Kjøres hvert 5. minutt: full henting når det trengs, ellers endringene. Kaster aldri. */
+export async function sync(env, { now = Date.now(), fetcher = fetch } = {}) {
+  const db = env.AIRSPACE_DB;
+  const raw = (await getKv(db, 'notam'))?.value;
+  if (!raw?.sync) return { skipped: 'av' };
+  let out;
+  try {
+    const cfg = { ...notamConfig(raw, env), prefixes: (Array.isArray(raw.prefixes) ? raw.prefixes : ['EN', 'ES', 'EF']).filter((p) => /^[A-Z]{1,4}$/.test(p)) };
+    await ensureNotamSchema(db);
+    const state = (await getKv(db, 'notam_state'))?.value || {};
+    const token = await getToken(cfg, { fetcher });
+    const needFull = !state.gen || state.use !== cfg.use || !state.fullAt || now - state.fullAt > FULL_AGE || !state.deltaAt || now - state.deltaAt > DELTA_MAX;
+    out = { ok: true, at: now, ...(needFull ? await fullSync(env, cfg, token, { now, fetcher }) : await deltaSync(env, cfg, token, { now, fetcher })) };
+  } catch (e) {
+    out = { ok: false, at: now, error: e instanceof NotamError ? e.message : (e?.name || 'Error') };
+  }
+  await putKv(db, 'notam_last', out, now);
+  return out;
+}
+
+const overlaps = (r, b) => r.x0 != null && r.x1 >= b[0] && r.x0 <= b[2] && r.y1 >= b[1] && r.y0 <= b[3];
+
+/**
+ * Oppslaget for sidene: NOTAM som gjelder nå eller senere, for steder (locations) eller et område (bbox), og alltid
+ * for regionene i firs. Gir available: false med en grunn når NOTAM ikke kan vises (av, testmiljø, aldri hentet).
+ */
+export async function notams(db, { bbox, locations = [], firs = [], now = Date.now() } = {}) {
+  const raw = (await getKv(db, 'notam'))?.value;
+  const state = (await getKv(db, 'notam_state'))?.value;
+  const last = (await getKv(db, 'notam_last'))?.value || null;
+  const updatedAt = state?.deltaAt ?? null;
+  const base = { updatedAt, stale: !updatedAt || now - updatedAt > STALE, lastError: last && !last.ok ? last.error : null };
+  if (!raw?.show) return { available: false, reason: 'NOTAM vises ikke ennå', ...base, notams: [] };
+  if (state?.use !== 'prod') return { available: false, reason: 'bare testdata', ...base, notams: [] };
+  if (!state?.gen) return { available: false, reason: 'NOTAM er ikke hentet ennå', ...base, notams: [] };
+  await ensureNotamSchema(db);
+  const locs = locations.filter((x) => code(x)).slice(0, 30), fs = firs.filter((x) => code(x)).slice(0, 6);
+  const parts = [];
+  if (locs.length) parts.push(`loc IN (${locs.map(() => '?').join(',')})`);
+  if (fs.length) parts.push(`(fir IN (${fs.map(() => '?').join(',')}) AND loc IN (${fs.map(() => '?').join(',')}))`);
+  if (bbox) parts.push('(x1 >= ? AND x0 <= ? AND y1 >= ? AND y0 <= ?)');
+  if (!parts.length) return { available: true, ...base, notams: [] };
+  const args = [...locs, ...fs, ...fs, ...(bbox ? [bbox[0], bbox[2], bbox[1], bbox[3]] : [])];
+  const { results } = await db.prepare(`SELECT data FROM notams WHERE gen = ? AND (ends IS NULL OR ends > ?) AND (${parts.join(' OR ')}) ORDER BY starts LIMIT 501`)
+    .bind(state.gen, now, ...args).all();
+  const list = results.slice(0, 500).map((r) => JSON.parse(r.data)).filter((x) => !bbox || !x.bb || overlaps({ x0: x.bb[0], y0: x.bb[1], x1: x.bb[2], y1: x.bb[3] }, bbox));
+  return { available: true, ...base, truncated: results.length > 500, notams: list };
+}

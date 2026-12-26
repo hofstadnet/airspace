@@ -9,7 +9,7 @@ const SLACK = 6 * 3600 * 1000; // en kjøring kan feile før et land regnes som 
 
 export async function snapshot(env, now = Date.now()) {
   const db = env.AIRSPACE_DB;
-  const [raw, cur, last] = await Promise.all([getKv(db, 'source'), current(db), getKv(db, 'last')]);
+  const [raw, cur, last, nraw, nstate, nlast] = await Promise.all([getKv(db, 'source'), current(db), getKv(db, 'last'), getKv(db, 'notam'), getKv(db, 'notam_state'), getKv(db, 'notam_last')]);
   let cfg = null;
   try { cfg = raw?.value ? checkConfig(raw.value) : null; } catch { cfg = null; }
   const fresh = (list, max) => list.filter((c) => cur[c]?.at && now - cur[c].at <= max + SLACK).length;
@@ -25,7 +25,7 @@ export async function snapshot(env, now = Date.now()) {
   return {
     schema: 'hofstadnet-status/1', service: 'airspace', version: null, at: new Date(now).toISOString(),
     ok: state === 'ok', state,
-    jobs: { airspace: job },
+    jobs: { airspace: job, ...(nraw?.value?.sync ? { notam: notamJob(nstate?.value, nlast?.value, now) } : {}) },
     sources: { total: main.length + more.length, fresh: freshMain + freshMore },
     // Kallene måles ikke ennå: null betyr «ikke målt», ikke null kall
     api_24h: { requests: null, errors: null, slow: null, avg_ms: null },
@@ -34,7 +34,7 @@ export async function snapshot(env, now = Date.now()) {
     backup: null,
     size: { db_bytes: null, rows },
     // Detaljene per jobb (valgfritt felt i hofstadnet-status/1): når den sist gikk og lyktes, neste kjøring og antall
-    detail: { jobs: [jobDetail(job, ran, cur, now)] },
+    detail: { jobs: [jobDetail(job, ran, cur, now), ...(nraw?.value?.sync ? [notamDetail(nstate?.value, nlast?.value, now)] : [])] },
   };
 }
 
@@ -55,6 +55,20 @@ function jobDetail(state, ran, cur, now) {
     n: ran ? res.filter((r) => r.ok).length : null, every_h: 1,
     error: failed ? `${failed} land feilet${ran?.left ? `, ${ran.left} venter` : ''}` : null,
   };
+}
+
+// NOTAM: endringene skal være under 30 minutter gamle (src/notams.js henter hvert 5. minutt)
+const NOTAM_LATE = 30 * 60e3;
+function notamJob(state, last, now) {
+  if (!state?.deltaAt) return 'never';
+  if (now - state.deltaAt > NOTAM_LATE) return 'late';
+  return last && !last.ok ? 'failed' : 'ok';
+}
+function notamDetail(state, last, now) {
+  const iso = (t) => (Number.isFinite(t) ? new Date(t).toISOString() : null);
+  const next = new Date(now); next.setUTCSeconds(0, 0); next.setUTCMinutes(next.getUTCMinutes() + 5 - (next.getUTCMinutes() % 5));
+  return { id: 'notam', state: notamJob(state, last, now), last_at: iso(last?.at), ok_at: iso(state?.deltaAt), next_at: next.toISOString(), ms: null,
+    n: Number.isInteger(state?.n) ? state.n : null, every_h: 0.08, error: last && !last.ok ? 'henting feilet' : null };
 }
 
 /** Sender sammendraget. Gir { ok } eller { skipped }, og kaster aldri: statussiden skal ikke stoppe hentingen. */

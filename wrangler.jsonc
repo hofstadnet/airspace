@@ -19,7 +19,8 @@
   ],
   // Hver time: landene i countries hentes når de er over 20 timer gamle, landene i more når de er over 7 dager, høyst
   // pagesPerRun sider per kjøring (src/refresh.js)
-  "triggers": { "crons": ["40 * * * *"] },
+  // Hvert 5. minutt: NOTAM, endringer og full henting én gang i døgnet (src/notams.js)
+  "triggers": { "crons": ["40 * * * *", "*/5 * * * *"] },
   // Logger uten adresser og uten hvem som spør. invocation_logs og traces er av.
   "observability": {
     "enabled": true,
