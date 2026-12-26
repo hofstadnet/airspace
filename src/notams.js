@@ -15,7 +15,10 @@ import { notamConfig, getToken, NotamError } from './notam.js';
 export const FULL_AGE = 24 * 3600e3;
 export const DELTA_MAX = 23 * 3600e3; // eldre enn dette: full henting i stedet
 export const OVERLAP = 60e3;
-export const STALE = 30 * 60e3; // eldre enn dette: siden sier at NOTAM kan være utdatert
+export const STALE = 30 * 60e3;
+// Kilden tillater én full henting per døgn, også når den feiler underveis. Forsøket lagres før fila hentes, så en
+// feil gir ikke nye forsøk hvert 5. minutt. Byttes miljøet (use), kan det prøves igjen der.
+export const FULL_TRY = 24 * 3600e3 + 5 * 60e3; // eldre enn dette: siden sier at NOTAM kan være utdatert
 const MAX_NOTAMS = 20000;
 
 const SCHEMA = [
@@ -125,6 +128,8 @@ const insert = (db, gen, x) => db.prepare('INSERT INTO notams (gen, id, fir, loc
 /** Full henting: hele klassen som én fil, bare landene i oppsettet, som ny generasjon. */
 export async function fullSync(env, cfg, token, { now = Date.now(), fetcher = fetch } = {}) {
   const db = env.AIRSPACE_DB;
+  const before = (await getKv(db, 'notam_state'))?.value || {};
+  await putKv(db, 'notam_state', { ...before, fullTry: { at: now, use: cfg.use } }, now);
   // allowRedirect=false: svaret har adressen til fila (absolutt, eller relativ til API-et), gyldig i 5 minutter
   const r = await api(cfg, token, { classification: 'INTERNATIONAL', allowRedirect: false }, { fetcher });
   const j = await r.json().catch(() => null);
@@ -192,8 +197,17 @@ export async function sync(env, { now = Date.now(), fetcher = fetch } = {}) {
     await ensureNotamSchema(db);
     const state = (await getKv(db, 'notam_state'))?.value || {};
     const token = await getToken(cfg, { fetcher });
-    const needFull = !state.gen || state.use !== cfg.use || !state.fullAt || now - state.fullAt > FULL_AGE || !state.deltaAt || now - state.deltaAt > DELTA_MAX;
-    out = { ok: true, at: now, ...(needFull ? await fullSync(env, cfg, token, { now, fetcher }) : await deltaSync(env, cfg, token, { now, fetcher })) };
+    const sameUse = state.use === cfg.use;
+    const needFull = !state.gen || !sameUse || !state.fullAt || now - state.fullAt > FULL_AGE || !state.deltaAt || now - state.deltaAt > DELTA_MAX;
+    const tried = state.fullTry && state.fullTry.use === cfg.use && now - state.fullTry.at < FULL_TRY;
+    if (needFull && tried) {
+      // Full henting er alt prøvd dette døgnet. Har vi data fra samme miljø, og endringene ser langt nok tilbake,
+      // fortsetter vi med dem. Ellers venter vi.
+      if (state.gen && sameUse && state.deltaAt && now - state.deltaAt <= 24 * 3600e3 - OVERLAP * 2) out = { ok: true, at: now, ...(await deltaSync(env, cfg, token, { now, fetcher })) };
+      else out = { ok: false, at: now, error: 'venter på neste fulle henting', waitUntil: state.fullTry.at + FULL_TRY };
+    } else {
+      out = { ok: true, at: now, ...(needFull ? await fullSync(env, cfg, token, { now, fetcher }) : await deltaSync(env, cfg, token, { now, fetcher })) };
+    }
   } catch (e) {
     out = { ok: false, at: now, error: e instanceof NotamError ? e.message : (e?.name || 'Error') };
   }
