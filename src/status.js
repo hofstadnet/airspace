@@ -1,0 +1,70 @@
+// Sammendraget til den felles statussiden (hofstadnet-status/1, kopien i contracts/status/v1.json), sendt over service
+// binding STATUS (Workeren hofstadnet-status, StatusIngest.report) etter hver kjøring. Uten bindingen sendes ingenting.
+// Bare tilstander og tall: aldri land som feiler, kildenavn, adresser eller feiltekst.
+import { getKv, current } from './store.js';
+import { checkConfig } from './fetch.js';
+import { MAX_AGE, MORE_AGE } from './refresh.js';
+
+const SLACK = 6 * 3600 * 1000; // en kjøring kan feile før et land regnes som gammelt
+
+export async function snapshot(env, now = Date.now()) {
+  const db = env.AIRSPACE_DB;
+  const [raw, cur, last] = await Promise.all([getKv(db, 'source'), current(db), getKv(db, 'last')]);
+  let cfg = null;
+  try { cfg = raw?.value ? checkConfig(raw.value) : null; } catch { cfg = null; }
+  const fresh = (list, max) => list.filter((c) => cur[c]?.at && now - cur[c].at <= max + SLACK).length;
+  const main = cfg ? cfg.countries : [], more = cfg ? cfg.more : [];
+  const freshMain = fresh(main, MAX_AGE), freshMore = fresh(more, MORE_AGE);
+  const ran = last?.value;
+  // Jobben: aldri kjørt, gammel (et av de viktigste landene er for gammelt), feilet (siste kjøring), ellers ok
+  const job = !cfg || !ran ? 'never' : freshMain < main.length ? 'late' : ran.ok === false ? 'failed' : 'ok';
+  const zones = Object.values(cur).some((v) => v?.n > 0);
+  const state = job === 'ok' ? 'ok' : !zones ? 'down' : 'degraded';
+  let rows = null;
+  try { rows = (await db.prepare('SELECT count(*) AS n FROM zones').first())?.n ?? null; } catch { rows = null; }
+  return {
+    schema: 'hofstadnet-status/1', service: 'airspace', version: null, at: new Date(now).toISOString(),
+    ok: state === 'ok', state,
+    jobs: { airspace: job },
+    sources: { total: main.length + more.length, fresh: freshMain + freshMore },
+    api_24h: { requests: 0, errors: 0, slow: 0, avg_ms: null },
+    slo_28d: {},
+    errors: { api: 'ok' },
+    backup: null,
+    size: { db_bytes: null, rows },
+    // Detaljene per jobb (valgfritt felt i hofstadnet-status/1): når den sist gikk og lyktes, neste kjøring og antall
+    detail: { jobs: [jobDetail(job, ran, cur, now)] },
+  };
+}
+
+// Neste kjøring: hver time kl. :40 (wrangler.jsonc)
+export function nextRun(now) {
+  const d = new Date(now);
+  d.setUTCMinutes(40, 0, 0);
+  if (d.getTime() <= now) d.setUTCHours(d.getUTCHours() + 1);
+  return d.toISOString();
+}
+function jobDetail(state, ran, cur, now) {
+  const iso = (t) => (Number.isFinite(t) ? new Date(t).toISOString() : null);
+  const okAt = Object.values(cur).reduce((a, v) => (v?.at > a ? v.at : a), 0) || null;
+  const res = Object.values(ran?.countries || {});
+  const failed = res.filter((r) => !r.ok).length;
+  return {
+    id: 'airspace', state, last_at: iso(ran?.at), ok_at: iso(okAt), next_at: nextRun(now), ms: null,
+    n: ran ? res.filter((r) => r.ok).length : null, every_h: 1,
+    error: failed ? `${failed} land feilet${ran?.left ? `, ${ran.left} venter` : ''}` : null,
+  };
+}
+
+/** Sender sammendraget. Gir { ok } eller { skipped }, og kaster aldri: statussiden skal ikke stoppe hentingen. */
+export async function report(env, now = Date.now(), timeoutMs = 10000) {
+  if (!env.STATUS?.report) return { skipped: 'ingen binding' };
+  let timer;
+  try {
+    const snap = await snapshot(env, now);
+    await Promise.race([env.STATUS.report(snap), new Promise((_, no) => { timer = setTimeout(() => no(new Error('tidsavbrudd')), timeoutMs); })]);
+    return { ok: true, state: snap.state };
+  } catch (e) {
+    return { ok: false, error: e?.message === 'tidsavbrudd' ? 'tidsavbrudd' : (e?.name || 'Error') };
+  } finally { clearTimeout(timer); }
+}
