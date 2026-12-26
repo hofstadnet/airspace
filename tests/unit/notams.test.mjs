@@ -20,7 +20,7 @@ function fetcher({ gz = true, delta = [], rel = false } = {}) {
     if (u.pathname.endsWith('/auth/token')) return Response.json({ access_token: 't' });
     if (u.pathname.endsWith('/v1/notams') && u.searchParams.get('classification')) {
       assert.equal(u.searchParams.get('allowRedirect'), 'false');
-      return Response.json({ status: 'Success', data: { url: rel ? '/v1/content/abc' : 'https://files.example.invalid/il.gz' } });
+      return Response.json({ status: 'Success', data: { url: rel === 'root' ? '/api/v1/content/abc' : rel ? '/v1/content/abc' : 'https://files.example.invalid/il.gz' } });
     }
     if (u.pathname === '/api/v1/content/abc') { assert.equal(init.headers.Authorization, 'Bearer t'); return new Response(gzipSync(JSON.stringify(FILE))); }
     if (u.host === 'files.example.invalid') return new Response(gz ? gzipSync(JSON.stringify(FILE)) : JSON.stringify(FILE));
@@ -80,7 +80,7 @@ test('full henting fra en pakket fil, så endringer med overlapp, og utløpte og
 test('etter et døgn hentes alt på nytt', async () => {
   const env = await setup();
   await sync(env, { now: NOW, fetcher: fetcher({ gz: false }) });
-  const f = fetcher({ rel: true });
+  const f = fetcher({ rel: 'root' });
   const r = await sync(env, { now: NOW + 24.5 * H, fetcher: f });
   assert.equal(r.kind, 'full');
   assert.equal((await getKv(env.AIRSPACE_DB, 'notam_state')).value.gen, 2);
@@ -121,6 +121,6 @@ test('en full henting som feiler, prøves ikke igjen før det har gått et døgn
   assert.equal(calls, 1);
   const r = await sync(env, { now: NOW + 5 * 60e3, fetcher: bad });
   assert.deepEqual([r.ok, r.error, calls], [false, 'venter på neste fulle henting', 1]);
-  const ok = await sync(env, { now: NOW + 24.2 * H, fetcher: fetcher() });
+  const ok = await sync(env, { now: NOW + 24.2 * H, fetcher: fetcher({ rel: true }) });
   assert.deepEqual([ok.ok, ok.kind], [true, 'full']);
 });
