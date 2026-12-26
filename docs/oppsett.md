@@ -1,0 +1,67 @@
+# Oppsett
+
+## GitHub (én gang)
+
+Repoet lages fra `hofstadnet/repo-template` og må være offentlig (miljøer på GitHub Free). Kjør så i mappen til
+repoet, i vanlig Windows PowerShell:
+
+```
+gh auth login
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -TermsFile <sti til ordlista over kildenavn>
+```
+
+Skriptet lager miljøet `production` (bare `main`), kopierer `CLOUDFLARE_ACCOUNT_ID` fra wx, lager tokenet
+`airspace-deploy` (Workers Scripts Edit og D1 Edit) fra et oppstartstoken du lager selv, og spør om nøkkelen til kilden
+(`SOURCE_KEY`). Det du skriver, vises ikke og lagres ikke på PC-en.
+
+| Hemmelighet | Hvor | Hva |
+| --- | --- | --- |
+| `CLOUDFLARE_DEPLOY_TOKEN` | production | publiserer Workeren og lager databasen første gang |
+| `SOURCE_KEY` | production | nøkkelen til kilden, legges i Workeren ved hver publisering |
+| `SOURCE_TERMS` | repo | ordlista over kildenavn for `npm run check` (uten tilgang til noe) |
+
+Repovariabler: `CLOUDFLARE_ACCOUNT_ID`, og `DEPLOY_PAUSED=true` for å stoppe publiseringen.
+
+## Oppsettet i D1
+
+Databasen `hofstadnet-airspace` lages av publiseringen. Oppsettet legges i `app_kv` (kolonnene `k`, `v` som JSON og
+`at` i ms), for eksempel med `wrangler d1 execute hofstadnet-airspace --remote --command "…"`. Verdiene under er
+oppdiktet.
+
+`source`: kilden.
+
+```json
+{
+  "url": "https://source.example.invalid/api/airspaces",
+  "format": "enum-list",
+  "countries": ["NO", "SE", "FI"],
+  "auth": { "header": "x-key" },
+  "credit": { "label": "Kilden", "href": "https://source.example.invalid/", "license": "CC BY-NC 4.0",
+              "licenseHref": "https://license.example.invalid/" }
+}
+```
+
+- `format: enum-list`: sider med `items`, `totalPages`, typene og klassene som tall, og grensene som
+  `{ value, unit, referenceDatum }` (se `src/zones.js`). Spørringen får `country`, `page` og `limit`.
+- `auth`: `{ "header": "<navn>" }` eller `{ "query": "<navn>" }`. Nøkkelen er `SOURCE_KEY`.
+
+`control`: kontrollkilden (valgfri). Den vises aldri, men merker soner der kildene er uenige.
+
+```json
+{ "url": "https://control.example.invalid/zones.geojson", "format": "props-m", "countries": ["NO"] }
+```
+
+- `format: props-m`: GeoJSON med `name`, `class` og `from (m amsl)` i egenskapene.
+
+`tokens`: tokenene for `/v1/` (valgfri): `{ "<navn>": "<SHA-256 av tokenet i hex>" }`. Selve tokenet gis til den som
+skal bruke det, og står ikke noe sted her.
+
+Hentingen kjører hver 6. time og henter på nytt når et land er over 20 timer gammelt. Etter at `source` er lagt inn, kan
+den startes med en gang ved å publisere på nytt (Actions → Build → Run workflow) og vente på neste kjøring, eller
+lokalt med `curl "http://localhost:4344/__scheduled"` under `npm run dev`.
+
+## Når noe er galt
+
+- `info()` over RPC-en (eller `/v1/info`) viser når hvert land sist ble hentet, siste feil og sammendraget fra
+  kontrollen: hvor mange soner som ble sammenlignet, hvilke som er uenige, og soner som bare finnes i kontrollkilden.
+- Et land med under halvparten så mange soner som sist lagres ikke. Det gamle gjelder til neste vellykkede henting.

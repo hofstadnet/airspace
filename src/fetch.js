@@ -1,0 +1,44 @@
+// Henter sonene fra kilden. Adressen, formatet, landene og hvordan nøkkelen sendes står i oppsettet i D1
+// (app_kv «source», se docs/oppsett.md), og nøkkelen i hemmeligheten SOURCE_KEY. Ingenting om brukerne sendes:
+// hentingen er den samme hver natt, uansett hvem som bruker tjenesten.
+import { fromEnumList } from './zones.js';
+
+const PAGE_MAX = 25, TIMEOUT = 30000;
+const FORMATS = { 'enum-list': fromEnumList };
+
+export class SourceError extends Error {}
+
+export function checkConfig(cfg) {
+  if (!cfg || typeof cfg !== 'object') throw new SourceError('kilden er ikke satt opp');
+  let u;
+  try { u = new URL(cfg.url); } catch { throw new SourceError('adressen i oppsettet er ugyldig'); }
+  if (u.protocol !== 'https:') throw new SourceError('adressen må være https');
+  if (!FORMATS[cfg.format]) throw new SourceError('ukjent format');
+  const countries = (Array.isArray(cfg.countries) ? cfg.countries : []).map((c) => String(c).toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c));
+  if (!countries.length) throw new SourceError('ingen land i oppsettet');
+  return { url: u, format: cfg.format, countries, auth: cfg.auth || {}, pageSize: Math.min(Math.max(Number(cfg.pageSize) || 1000, 50), 1000) };
+}
+
+// Alle sonene i ett land, side for side. Kaster ved første feil, så et halvt land aldri erstatter et helt.
+export async function fetchCountry(cfg, key, country, { fetcher = fetch } = {}) {
+  const c = checkConfig(cfg), parse = FORMATS[c.format], zones = [];
+  let skipped = 0;
+  for (let page = 1; page <= PAGE_MAX; page++) {
+    const u = new URL(c.url);
+    u.searchParams.set('country', country);
+    u.searchParams.set('page', String(page));
+    u.searchParams.set('limit', String(c.pageSize));
+    const headers = { Accept: 'application/json', 'User-Agent': 'hofstadnet-airspace' };
+    if (key && c.auth.header) headers[String(c.auth.header)] = key;
+    if (key && c.auth.query) u.searchParams.set(String(c.auth.query), key);
+    const r = await fetcher(u.toString(), { headers, signal: AbortSignal.timeout(TIMEOUT) });
+    if (!r.ok) { await r.body?.cancel?.(); throw new SourceError(`kilden svarte ${r.status}`); }
+    const j = await r.json();
+    const items = Array.isArray(j?.items) ? j.items : null;
+    if (!items) throw new SourceError('svaret har ingen liste');
+    for (const a of items) { const z = parse(a); if (z) zones.push(z); else skipped++; }
+    const total = Number(j.totalPages) || 1;
+    if (page >= total || !items.length) return { zones, skipped };
+  }
+  throw new SourceError('for mange sider');
+}

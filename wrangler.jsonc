@@ -1,0 +1,24 @@
+// Den felles luftromstjenesten. Ingen offentlig adresse: Flylogg og Været bruker den over service binding
+// (entrypoint AirspaceApi). Databasen lages av wrangler ved første publisering (database_id står ikke her), og
+// publiseringen (.github/workflows/worker.yml) legger inn nøkkelen til kilden fra miljøet production.
+// Lokalt: npm run dev
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hofstadnet-airspace",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-21",
+  "workers_dev": false,
+  "preview_urls": false,
+  "dev": { "ip": "127.0.0.1", "port": 4344, "local_protocol": "http", "host": "localhost" },
+  "d1_databases": [
+    { "binding": "AIRSPACE_DB", "database_name": "hofstadnet-airspace" }
+  ],
+  // Hver 6. time: henter på nytt når sonene er over 20 timer gamle, så en feil prøves igjen samme dag
+  "triggers": { "crons": ["40 */6 * * *"] },
+  // Logger uten adresser og uten hvem som spør. invocation_logs og traces er av.
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false, "head_sampling_rate": 1 },
+    "traces": { "enabled": false }
+  }
+}

@@ -1,0 +1,48 @@
+// Oppslagene bak RPC-en (AirspaceApi i src/index.js), uten Cloudflare-importer, så de kan testes i Node.
+// Alle gir { ok: true, … } eller { ok: false, error } uten å kaste.
+import { ensureSchema, getKv, current, zonesIn } from './store.js';
+import { zonesAt, ceilingAt, overlaps } from './zones.js';
+import { box, point, NOTICE, MAX_BOX } from './contract.js';
+
+async function credit(db) {
+  const c = (await getKv(db, 'source'))?.value?.credit || {};
+  const s = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
+  const url = (v) => { try { const u = new URL(v); return u.protocol === 'https:' ? u.toString() : null; } catch { return null; } };
+  return { label: s(c.label, 60), href: url(c.href), license: s(c.license, 40), licenseHref: url(c.licenseHref) };
+}
+// Tidspunktet for den eldste hentingen, så appene kan si hvor ferske sonene er
+const oldest = (cur) => Object.values(cur).reduce((a, v) => (v?.at && (!a || v.at < a) ? v.at : a), null);
+const strip = ({ poly, bb, ...z }) => z;
+
+async function run(db, fn) {
+  try {
+    await ensureSchema(db);
+    const cur = await current(db);
+    const body = await fn(cur);
+    return { ok: true, at: oldest(cur), credit: await credit(db), notice: NOTICE, maxBox: MAX_BOX, ...body };
+  } catch (e) {
+    if (e?.contract) return { ok: false, error: e.message };
+    console.log(JSON.stringify({ msg: 'oppslag', ok: false, error: e?.name || 'Error' }));
+    return { ok: false, error: 'feil i tjenesten' };
+  }
+}
+
+// Sonene som overlapper et område. bbox: [vest, sør, øst, nord] i grader, høyst MAX_BOX hver vei.
+export const zones = (db, { bbox, maxLo } = {}) => run(db, async () => {
+  const b = box(bbox);
+  const lim = maxLo == null || maxLo === '' ? undefined : Number(maxLo);
+  return { zones: (await zonesIn(db, b, { maxLo: Number.isFinite(lim) ? lim : undefined })).filter((z) => overlaps(z.bb, b)) };
+});
+
+// Sonene over et punkt (uten omriss) og laveste tak i kontrollert luftrom der
+export const at = (db, { lat, lon } = {}) => run(db, async () => {
+  const p = point(lat, lon);
+  const near = await zonesIn(db, [p.lon, p.lat, p.lon, p.lat]);
+  return { zones: zonesAt(near, p.lat, p.lon).map(strip), ceiling: ceilingAt(near, p.lat, p.lon) };
+});
+
+// Hvor ferske dataene er per land, siste henting og sammendraget fra kontrollen (for status og feilsøking)
+export const info = (db) => run(db, async (cur) => {
+  const [check, last] = await Promise.all([getKv(db, 'check'), getKv(db, 'last')]);
+  return { countries: cur, check: check?.value || {}, last: last?.value || null };
+});

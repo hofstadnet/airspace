@@ -1,0 +1,44 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fromEnumList, zonesAt, ceilingAt, interiorPoint, meters } from '../../src/zones.js';
+import { items } from '../support/data.mjs';
+
+test('sonene gjøres om til vårt format, og det vi ikke trenger, hoppes over', () => {
+  const zs = items.map(fromEnumList);
+  assert.equal(zs.filter(Boolean).length, 3);
+  assert.equal(zs[3], null, 'FIR lagres ikke');
+  assert.equal(zs[4], null, 'sone uten grenser');
+  const [ctr, tma, d] = zs;
+  assert.deepEqual([ctr.type, ctr.cls, ctr.lo, ctr.loGnd, ctr.hi], ['CTR', 'D', 0, true, 762]);
+  assert.deepEqual(tma.upper, { value: 105, unit: 'FL', ref: 'STD' });
+  assert.equal(tma.lo, 1372);
+  assert.equal(d.cls, null);
+  assert.equal(d.byNotam, true);
+  assert.equal(d.typeLabel, 'Fareområde');
+  assert.equal(ctr.poly.length, 4, 'siste punkt som gjentar det første, tas bort');
+});
+
+test('navn renses for tegn som kan bli HTML', () => {
+  const z = fromEnumList({ ...items[0], name: '<b>Test</b>  CTR' });
+  assert.equal(z.name, 'bTest/b CTR');
+});
+
+test('soner og tak over et punkt', () => {
+  const zs = items.map(fromEnumList).filter(Boolean);
+  const at = zonesAt(zs, 68.07, 16.07);
+  assert.deepEqual(at.map((z) => z.id), ['a1', 'a3', 'a2']);
+  assert.deepEqual(ceilingAt(zs, 68.07, 16.07), { m: 0, gnd: true, name: 'Testby CTR', type: 'CTR', cls: 'D', id: 'a1' });
+  assert.equal(ceilingAt(zs, 68.3, 16.3).name, 'Testby TMA');
+  assert.equal(ceilingAt(zs, 60, 10), null);
+});
+
+test('punkt inne i en sone med innhakk', () => {
+  const u = [[0, 0], [3, 0], [3, 3], [2, 3], [2, 1], [1, 1], [1, 3], [0, 3]];
+  const p = interiorPoint(u);
+  assert.ok(p.lon < 1 || p.lon > 2);
+});
+
+test('flygenivå regnes i meter', () => {
+  assert.equal(meters({ value: 95, unit: 'FL' }), 2896);
+  assert.equal(meters({ value: 300, unit: 'M' }), 300);
+});
