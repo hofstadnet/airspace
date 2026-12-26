@@ -62,6 +62,8 @@ gjelder den laveste til det er avklart.
 - `addMissing`: med `true` tas soner som bare finnes i kontrollkilden, med som ubekreftede (`unconfirmed`), og appene
   merker dem «Ubekreftet, sjekk AIP». Sett `false` (eller fjern feltet) for å slå det av. Det gjelder fra neste
   henting av landet.
+- `verified`: klasser vi har sjekket selv i AIP, `[{ "name": "<navn på sonen>", "cls": "D", "aip": "<utgave>" }]`. Er
+  kildene uenige om klassen, og vår klasse stemmer med den sjekkede, varsles det ikke. Gjelder fra neste henting.
 - `credit`: krediteringen for kontrollkilden. Den kommer som `controlCredit` i svar som har ubekreftede soner.
 
 `tokens`: tokenene for `/v1/` (valgfri): `{ "<navn>": "<SHA-256 av tokenet i hex>" }`. Selve tokenet gis til den som

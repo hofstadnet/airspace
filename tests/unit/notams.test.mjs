@@ -125,3 +125,11 @@ test('en full henting som feiler, prøves ikke igjen før det har gått et døgn
   const ok = await sync(env, { now: NOW + 24.2 * H, fetcher: fetcher({ rel: true }) });
   assert.deepEqual([ok.ok, ok.kind], [true, 'full']);
 });
+
+test('qCircle leser sentrum og radius fra Q-linjen, og hopper over hele regionen', async () => {
+  const { qCircle } = await import('../../src/notams.js');
+  assert.deepEqual(qCircle('A1/26 NOTAMN\nQ) XXXX/QRDCA/IV/BO /W /000/120/6833N01635E005\nA) XXXX'), { lat: 68.55, lon: 16.5833, nm: 5 });
+  assert.deepEqual(qCircle('Q) XXXX/QWULW/IV/BO /W /000/049/3330S07015W004'), { lat: -33.5, lon: -70.25, nm: 4 });
+  assert.equal(qCircle('Q) XXXX/QKKKK/K/K/K/000/999/6000N01000E999'), null);
+  assert.equal(qCircle('ingen Q-linje'), null);
+});

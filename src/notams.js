@@ -47,6 +47,18 @@ function coordsOf(g, out = []) {
   return out;
 }
 
+/**
+ * Sirkelen i Q-linjen (ICAO: «…/000/999/6833N01635E005», sentrum og radius i NM), eller null. Radius 999 eller
+ * mer enn 100 NM gjelder hele regionen og tegnes ikke på kartet.
+ */
+export function qCircle(icao) {
+  const m = /Q\)[^\n]*\/(\d{2})(\d{2})([NS])(\d{3})(\d{2})([EW])(\d{3})\s*$/m.exec(icao || '');
+  if (!m) return null;
+  const lat = (+m[1] + +m[2] / 60) * (m[3] === 'S' ? -1 : 1), lon = (+m[4] + +m[5] / 60) * (m[6] === 'W' ? -1 : 1), nm = +m[7];
+  if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) || nm > 100) return null;
+  return { lat: Math.round(lat * 1e4) / 1e4, lon: Math.round(lon * 1e4) / 1e4, nm };
+}
+
 /** En NOTAM fra kilden (en Feature i GeoJSON) til vårt format, eller null. */
 export function fromFeature(f) {
   const core = f?.properties?.coreNOTAMData, n = core?.notam;
@@ -254,6 +266,6 @@ export async function notams(db, { bbox, locations = [], firs = [], now = Date.n
     .bind(state.gen, now, ...args).all();
   // Sjekklister (Q-kode KKKK: oversikt over gjeldende NOTAM) er ikke nyttige på kartet
   const checklist = (x) => x.qcode === 'QKKKK' || /^\s*CHECKLIST\b/.test(x.text || '');
-  const list = results.slice(0, 500).map((r) => JSON.parse(r.data)).filter((x) => !checklist(x) && (!bbox || !x.bb || overlaps({ x0: x.bb[0], y0: x.bb[1], x1: x.bb[2], y1: x.bb[3] }, bbox)));
+  const list = results.slice(0, 500).map((r) => { const x = JSON.parse(r.data); return { ...x, circle: qCircle(x.icao) }; }).filter((x) => !checklist(x) && (!bbox || !x.bb || overlaps({ x0: x.bb[0], y0: x.bb[1], x1: x.bb[2], y1: x.bb[3] }, bbox)));
   return { available: true, ...base, truncated: results.length > 500, notams: list };
 }
