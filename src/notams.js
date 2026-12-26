@@ -252,6 +252,8 @@ export async function notams(db, { bbox, locations = [], firs = [], now = Date.n
   const args = [...locs, ...fs, ...fs, ...(bbox ? [bbox[0], bbox[2], bbox[1], bbox[3]] : [])];
   const { results } = await db.prepare(`SELECT data FROM notams WHERE gen = ? AND (ends IS NULL OR ends > ?) AND (${parts.join(' OR ')}) ORDER BY starts LIMIT 501`)
     .bind(state.gen, now, ...args).all();
-  const list = results.slice(0, 500).map((r) => JSON.parse(r.data)).filter((x) => !bbox || !x.bb || overlaps({ x0: x.bb[0], y0: x.bb[1], x1: x.bb[2], y1: x.bb[3] }, bbox));
+  // Sjekklister (Q-kode KKKK: oversikt over gjeldende NOTAM) er ikke nyttige på kartet
+  const checklist = (x) => x.qcode === 'QKKKK' || /^\s*CHECKLIST\b/.test(x.text || '');
+  const list = results.slice(0, 500).map((r) => JSON.parse(r.data)).filter((x) => !checklist(x) && (!bbox || !x.bb || overlaps({ x0: x.bb[0], y0: x.bb[1], x1: x.bb[2], y1: x.bb[3] }, bbox)));
   return { available: true, ...base, truncated: results.length > 500, notams: list };
 }
