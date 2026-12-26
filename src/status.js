@@ -27,9 +27,10 @@ export async function snapshot(env, now = Date.now()) {
     ok: state === 'ok', state,
     jobs: { airspace: job },
     sources: { total: main.length + more.length, fresh: freshMain + freshMore },
-    api_24h: { requests: 0, errors: 0, slow: 0, avg_ms: null },
+    // Kallene måles ikke ennå: null betyr «ikke målt», ikke null kall
+    api_24h: { requests: null, errors: null, slow: null, avg_ms: null },
     slo_28d: {},
-    errors: { api: 'ok' },
+    errors: {},
     backup: null,
     size: { db_bytes: null, rows },
     // Detaljene per jobb (valgfritt felt i hofstadnet-status/1): når den sist gikk og lyktes, neste kjøring og antall
