@@ -291,6 +291,11 @@ export async function notams(db, { bbox, locations = [], firs = [], now = Date.n
     .bind(state.gen, now, ...args).all();
   // Sjekklister (Q-kode KKKK: oversikt over gjeldende NOTAM) er ikke nyttige på kartet
   const checklist = (x) => x.qcode === 'QKKKK' || /^\s*CHECKLIST\b/.test(x.text || '');
-  const list = results.slice(0, 500).map((r) => { const x = JSON.parse(r.data); return { ...x, circle: qCircle(x.icao), area: textArea(x.text) }; }).filter((x) => !checklist(x) && (!bbox || !x.bb || overlaps({ x0: x.bb[0], y0: x.bb[1], x1: x.bb[2], y1: x.bb[3] }, bbox)));
+  // Kanselleringer (NOTAMC) er bare beskjeden om at en annen NOTAM er borte, og meldinger uten ICAO-tekst er ikke NOTAM
+  // (for eksempel rapporter om rullebanen): ingen av dem vises
+  const notNotam = (x) => x.type === 'C' || /\bNOTAMC\b/.test(x.icao || '') || !x.icao;
+  // Sluttiden er anslått når C) ender på EST (feltet fra kilden er ikke alltid satt)
+  const est = (x) => x.estimated === true || /C\)\s*\d{10}\s*EST\b/.test(x.icao || '');
+  const list = results.slice(0, 500).map((r) => { const x = JSON.parse(r.data); return { ...x, estimated: est(x), circle: qCircle(x.icao), area: textArea(x.text) }; }).filter((x) => !checklist(x) && !notNotam(x) && (!bbox || !x.bb || overlaps({ x0: x.bb[0], y0: x.bb[1], x1: x.bb[2], y1: x.bb[3] }, bbox)));
   return { available: true, ...base, truncated: results.length > 500, notams: list };
 }

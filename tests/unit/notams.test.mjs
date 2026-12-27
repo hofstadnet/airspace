@@ -143,3 +143,25 @@ test('textArea leser hjørnene i teksten, og bare et løp med minst tre punkter'
   assert.equal(textArea('PSN 6845N01822E AND 6846N01823E'), null);
   assert.equal(textArea(''), null);
 });
+
+test('kanselleringer og meldinger uten ICAO-tekst vises ikke, og EST i C) gir anslått slutt', async () => {
+  const env = await setup();
+  const file = { type: 'FeatureCollection', features: [
+    feat('m1', 'XXAA', {}),
+    feat('m2', 'XXAA', { type: 'C' }),
+    { ...feat('m3', 'XXAA'), properties: { coreNOTAMData: { notam: { id: 'm3', icaoLocation: 'XXAA', affectedFir: 'XXAA', effectiveStart: iso(NOW - H), effectiveEnd: iso(NOW + H), lastUpdated: iso(NOW - H), text: 'RAPPORT OM RULLEBANEN' }, notamTranslation: [] } } },
+    { ...feat('m4', 'XXAA'), properties: { coreNOTAMData: { notam: { id: 'm4', icaoLocation: 'XXAA', affectedFir: 'XXAA', effectiveStart: iso(NOW - H), effectiveEnd: iso(NOW + H), lastUpdated: iso(NOW - H), text: 'OPPDIKTET' }, notamTranslation: [{ type: 'ICAO', formattedText: 'A0001/26 NOTAMN\nA) XXAA B) 2612261100 C) 2612261300EST\nE) OPPDIKTET' }] } } },
+  ] };
+  const f = async (url) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/auth/token')) return Response.json({ access_token: 't' });
+    if (u.searchParams.get('classification')) return Response.json({ status: 'Success', data: { url: 'https://files.example.invalid/il.gz' } });
+    if (u.host === 'files.example.invalid') return new Response(gzipSync(JSON.stringify(file)));
+    return new Response('nei', { status: 404 });
+  };
+  await sync(env, { now: NOW, fetcher: f });
+  const q = await notams(env.AIRSPACE_DB, { locations: ['XXAA'], now: NOW });
+  assert.deepEqual(q.notams.map((x) => x.id).sort(), ['m1', 'm4']);
+  assert.equal(q.notams.find((x) => x.id === 'm4').estimated, true);
+  assert.equal(q.notams.find((x) => x.id === 'm1').estimated, false);
+});

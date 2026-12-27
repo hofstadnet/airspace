@@ -21,6 +21,9 @@ kontrollkilden ─────────────────────�
   Krediteringen kommer derfra og skal vises ved sonene, med teksten om at AIP og NOTAM gjelder (`notice`).
 - **Kontrollen:** soner der kildene er uenige, merkes (`check`), og den laveste nedre grensen gjelder. Soner som bare
   finnes i kontrollkilden, kan tas med som ubekreftede (`addMissing`, av og på i D1).
+- **AIP:** den offisielle publikasjonen hentes ved hver ny utgave og går foran begge kildene. Omriss, høyder og klasse
+  rettes der AIP har rene omriss, områder som mangler, legges til, og resten merkes «avviker fra AIP» (`aip` i D1,
+  `src/aipfetch.js`, `src/aip.js`).
 - **Kontrakten** for RPC-en: [contracts/rpc/AirspaceApi.json](contracts/rpc/AirspaceApi.json).
 - **Dekningen** står i hvert svar (`coverage`: full, partial, unknown eller none, og `truncated` og `old`). Sidene sier
   «ingen soner» bare ved `full`.

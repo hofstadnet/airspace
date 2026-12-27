@@ -35,7 +35,13 @@ const SKIP = new Set(['FIR', 'UIR', 'ACC', 'FIS', 'UTA', 'AWY', 'TRP', 'VFR']);
 // Kontrollert luftrom gir taket for oss
 export const CONTROLLED = new Set(['CTR', 'TMA', 'CTA', 'MCTR', 'ATZ', 'MATZ']);
 
-const clean = (s, n = 80) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
+// Tekst som er UTF-8 lest som Latin-1 hos kilden («Ã\u0084» for Ä), rettes. Står Ã alene, har kilden mistet
+// andre byte. Den eneste som forsvinner slik, er \u0085 (en linjeskiller), altså Å.
+export function fixMojibake(s) {
+  if (!/Ã/.test(s)) return s;
+  return s.replace(/Ã([\u0080-\u00bf])/g, (_, b) => String.fromCharCode(0xc0 + (b.charCodeAt(0) - 0x80))).replace(/Ã(?![\u0080-\u00bf])/g, 'Å');
+}
+const clean = (s, n = 80) => fixMojibake(String(s ?? '')).replace(/[\u0000-\u001f\u0080-\u009f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 export function limit(l) {
   if (!l || typeof l !== 'object') return null;

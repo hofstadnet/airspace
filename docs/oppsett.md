@@ -66,6 +66,37 @@ gjelder den laveste til det er avklart.
   kildene uenige om klassen, og vår klasse stemmer med den sjekkede, varsles det ikke. Gjelder fra neste henting.
 - `credit`: krediteringen for kontrollkilden. Den kommer som `controlCredit` i svar som har ubekreftede soner.
 
+`aip`: den offisielle publikasjonen (AIP) per land (valgfri). Den går foran begge kildene: sonene rettes der AIP gir
+et rent omriss (bare rette linjer mellom hjørnene), og merkes ellers (`check.about: "aip"`).
+
+```json
+{ "pagesPerRun": 8,
+  "countries": { "XX": {
+    "index": "https://aip.example.invalid/history.html", "current": "Currently Effective",
+    "codes": ["XXD", "XXR", "XXP", "XXT"],
+    "pages": [{ "path": "eAIP/XX-ENR-5.1-en.html", "format": "sd" },
+              { "path": "eAIP/XX-ENR-5.2-en.html", "format": "sd", "type": "MTA" },
+              { "path": "eAIP/XX-ENR-5.1-en.html", "format": "rows", "desig": "XX[RDP]\\s?\\d+[A-Z]?" }],
+    "menu": { "path": "eAIP/XX-menu-en.html", "match": "XX-AD-2\\.[A-Z]{4}", "format": "sd" } } } }
+```
+
+- `index` er siden som lister utgavene, og `current` teksten foran gjeldende utgave. Første lenke etter den er utgaven,
+  og `path` er relativt til mappen den ligger i. Indeksen sjekkes hver 6. time.
+- `format: sd`: verdiene står i `<span class="SD">` med feltnavnet i `sdParams` (hjørner, høyder, klasse). `format:
+  rows`: tabellrader som starter med betegnelsen (`desig`), med hjørnene i teksten og uten høyder.
+- `type` gir typen til områdene med kode på siden (for eksempel `MTA` for øvingsområdene). `menu` legger til alle
+  sidene i menyen som passer `match` (flyplassene).
+- `codes`: betegnelsene AIP dekker fullt ut. En sone med en slik betegnelse som ikke står i AIP, merkes `mangler`
+  (det kan være et tillegg, AIP SUP).
+- Sidene hentes `pagesPerRun` om gangen over flere kjøringer (`aip:XX` viser hvor langt den har kommet, og
+  `aip:XX:<n>` har områdene per side). En ny utgave tas i bruk først når alle sidene er hentet, og da hentes landet
+  på nytt. Hva som ble rettet, lagt til og merket, står i `check` under `aip`.
+- Alt går av seg selv: ingen utgave legges inn for hånd. Statussiden får jobben `aip`: `late` når indeksen ikke er
+  sjekket på 2 døgn, `failed` når siste forsøk feilet. Er utgaven ikke bekreftet på 28 døgn (en AIRAC-syklus), brukes
+  den ikke lenger, så gamle data ikke vises som gjeldende. Da står `stale` under `aip` i `check`.
+- Kontrollen kan ikke rette omriss med buer, sirkler eller grenser langs kysten eller riksgrensen. De merkes med
+  største avstand i km (`was`).
+
 `tokens`: tokenene for `/v1/` (valgfri): `{ "<navn>": "<SHA-256 av tokenet i hex>" }`. Selve tokenet gis til den som
 skal bruke det, og står ikke noe sted her.
 
