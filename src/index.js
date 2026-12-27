@@ -2,6 +2,7 @@
 //
 // - scheduled: hver time hentes landene som er for gamle (src/refresh.js), og sammendraget sendes til statussiden
 //   (src/status.js, binding STATUS).
+// - AIP: den offisielle publikasjonen hentes side for side og retter sonene (src/aipfetch.js, src/aip.js).
 // - NOTAM hvert 5. minutt (src/notams.js): endringer, og full henting én gang i døgnet. Vises bare fra produksjon.
 // - AirspaceApi: RPC for Flylogg og Været over service binding (src/api.js, contracts/rpc/AirspaceApi.json).
 // - fetch: det samme over nettet med token (src/http.js), for sider utenfor kontoen. Workeren har ingen adresse før
@@ -13,6 +14,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { ensureSchema } from './store.js';
 import { report } from './status.js';
 import { refresh } from './refresh.js';
+import { aipStep } from './aipfetch.js';
 import { probe, probeDue } from './notam.js';
 import { sync as notamSync } from './notams.js';
 import { box } from './contract.js';
@@ -43,6 +45,9 @@ export default {
     ctx.waitUntil((async () => {
       try {
         await ensureSchema(env.AIRSPACE_DB);
+        // AIP først: noen sider per kjøring, og en ny komplett utgave gjør at landet hentes på nytt (src/aipfetch.js)
+        const a = await aipStep(env, { now: event.scheduledTime });
+        if (!a.skipped) console.log(JSON.stringify({ msg: 'aip', countries: a }));
         const r = await refresh(env, { now: event.scheduledTime });
         console.log(JSON.stringify({ msg: 'henting', ok: r.ok, fresh: !!r.fresh, error: r.error || null, countries: r.countries || null, control: r.control || null }));
         // NOTAM: foreløpig bare målingen av dekningen (src/notam.js), høyst én gang i døgnet eller når det er bedt om det

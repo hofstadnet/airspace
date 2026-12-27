@@ -6,6 +6,8 @@
 import { checkConfig, fetchCountry, SourceError, DeferError } from './fetch.js';
 import { fetchControl, compare } from './check.js';
 import { getKv, putKv, current, replaceCountry } from './store.js';
+import { applyAip } from './aip.js';
+import { aipAreas } from './aipfetch.js';
 
 export const MAX_AGE = 20 * 3600 * 1000;
 export const MORE_AGE = 7 * 864e5;
@@ -29,6 +31,14 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
   const cur = await current(db);
   const failed = (await getKv(db, 'failed'))?.value || {};
   const queue = due(cfg, cur, failed, now, force);
+  // Et land med en ny, komplett AIP-utgave hentes på nytt med en gang, så rettelsene kommer med
+  const aipCfg = (await getKv(db, 'aip'))?.value?.countries || {};
+  const checks = (await getKv(db, 'check'))?.value || {};
+  for (const c of Object.keys(aipCfg)) {
+    if (queue.includes(c) || !(cfg.countries.includes(c) || cfg.more?.includes(c))) continue;
+    const st = (await getKv(db, `aip:${c}`))?.value;
+    if (st?.edition && st.complete && (checks[c]?.aip?.edition !== st.edition) && !(failed[c] && now - failed[c].at < RETRY)) queue.unshift(c);
+  }
   if (!queue.length) return { ok: true, fresh: true };
   if (!env.SOURCE_KEY) return { ok: false, error: 'nøkkelen mangler' };
 
@@ -40,7 +50,6 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
   }
 
   const result = { ok: true, at: now, countries: {}, left: 0 };
-  const checks = (await getKv(db, 'check'))?.value || {};
   let pages = 0;
   for (const c of queue) {
     if (pages >= cfg.pagesPerRun) { result.left++; continue; }
@@ -56,6 +65,15 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
         const { added, ...sum } = compare(zones, control, { addMissing: ctrlCfg.addMissing === true, country: c, verified: ctrlCfg.verified });
         checks[c] = { at: now, ...sum, added: added?.length || 0 };
         if (added?.length) all = zones.concat(added);
+      }
+      // Den offisielle publikasjonen går foran: omriss, høyder og klasse rettes der den gir et rent omriss
+      if (aipCfg[c]) {
+        const ar = await aipAreas(db, c);
+        if (ar?.areas.length) {
+          const { zones: fixed, sum } = applyAip(all, ar.areas, { country: c, edition: ar.edition, codes: aipCfg[c].codes || [] });
+          all = fixed;
+          checks[c] = { ...(checks[c] || { at: now }), aip: { at: now, ...sum, fixed: sum.fixed.length, added: sum.added.length, flagged: sum.flagged.length, notInAip: sum.notInAip.length, list: { fixed: sum.fixed.slice(0, 100), added: sum.added.slice(0, 100), flagged: sum.flagged.slice(0, 100), notInAip: sum.notInAip.slice(0, 100) } } };
+        }
       }
       const saved = await replaceCountry(db, c, all, now);
       delete failed[c];
