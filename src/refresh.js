@@ -5,7 +5,7 @@
 // lagret for landet, og landet prøves tidligst igjen etter 6 timer. Et svar med mye færre soner enn sist lagres ikke.
 import { checkConfig, fetchCountry, SourceError, DeferError } from './fetch.js';
 import { fetchControl, compare } from './check.js';
-import { getKv, putKv, current, replaceCountry } from './store.js';
+import { getKv, putKv, current, replaceCountry, beginCountry } from './store.js';
 import { applyAip } from './aip.js';
 import { aipAreas } from './aipfetch.js';
 
@@ -55,7 +55,23 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
     if (pages >= cfg.pagesPerRun) { result.left++; continue; }
     try {
       // Landet første i køen får hele budsjettet, de neste bare det som er igjen
-      const got = await fetchCountry(raw, env.SOURCE_KEY, c, { fetcher, maxPages: pages ? cfg.pagesPerRun - pages : Math.max(cfg.pagesPerRun, 25) });
+      const maxPages = pages ? cfg.pagesPerRun - pages : Math.max(cfg.pagesPerRun, 25);
+      const before0 = cur[c]?.n || 0;
+      if (!(control && ctrlFor.has(c)) && !aipCfg[c]) {
+        // Uten kontroll skrives landet side for side, så store land ikke må ligge i minnet samtidig
+        const w = await beginCountry(db, c);
+        let got;
+        try {
+          got = await fetchCountry(raw, env.SOURCE_KEY, c, { fetcher, maxPages, onPage: (zs) => w.add(zs) });
+          if (before0 && got.n < before0 * MIN_SHARE) throw new SourceError(`bare ${got.n} soner (sist ${before0})`);
+        } catch (e) { await w.abort(); throw e; }
+        pages += got.pages || 1;
+        const saved = await w.commit(now);
+        delete failed[c];
+        result.countries[c] = { ok: true, n: saved.n, skipped: got.skipped };
+        continue;
+      }
+      const got = await fetchCountry(raw, env.SOURCE_KEY, c, { fetcher, maxPages });
       pages += got.pages || 1;
       const { zones, skipped } = got;
       const before = cur[c]?.n || 0;

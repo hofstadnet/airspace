@@ -31,9 +31,10 @@ export function checkConfig(cfg) {
 
 // Alle sonene i ett land, side for side. Kaster ved første feil, så et halvt land aldri erstatter et helt. Har landet
 // flere sider enn maxPages, kastes DeferError etter første side, så landet aldri hentes halvt.
-export async function fetchCountry(cfg, key, country, { fetcher = fetch, maxPages = PAGE_MAX } = {}) {
-  const c = checkConfig(cfg), parse = FORMATS[c.format], zones = [];
-  let skipped = 0;
+// Med onPage gis sonene videre side for side (og holdes ikke i minnet), ellers samlet i zones.
+export async function fetchCountry(cfg, key, country, { fetcher = fetch, maxPages = PAGE_MAX, onPage = null } = {}) {
+  const c = checkConfig(cfg), parse = FORMATS[c.format];
+  let zones = [], skipped = 0, n = 0;
   for (let page = 1; page <= PAGE_MAX; page++) {
     const u = new URL(c.url);
     u.searchParams.set('country', country);
@@ -44,14 +45,18 @@ export async function fetchCountry(cfg, key, country, { fetcher = fetch, maxPage
     if (key && c.auth.query) u.searchParams.set(String(c.auth.query), key);
     const r = await fetcher(u.toString(), { headers, signal: AbortSignal.timeout(TIMEOUT) });
     if (!r.ok) { await r.body?.cancel?.(); throw new SourceError(`kilden svarte ${r.status}`); }
-    const j = await r.json();
+    let j = await r.json();
     const items = Array.isArray(j?.items) ? j.items : null;
     if (!items) throw new SourceError('svaret har ingen liste');
-    for (const a of items) { const z = parse(a); if (z) zones.push(z); else skipped++; }
     const total = Number(j.totalPages) || 1;
+    j = null;
     if (page === 1 && total > PAGE_MAX) throw new SourceError('for mange sider');
     if (page === 1 && total > maxPages) throw new DeferError(total);
-    if (page >= total || !items.length) return { zones, skipped, pages: page };
+    const got = [];
+    for (let i = 0; i < items.length; i++) { const z = parse(items[i]); items[i] = null; if (z) got.push(z); else skipped++; }
+    n += got.length;
+    if (onPage) await onPage(got); else zones = zones.concat(got);
+    if (page >= total || !items.length) return { zones, n, skipped, pages: page };
   }
   throw new SourceError('for mange sider');
 }

@@ -32,18 +32,40 @@ export const current = async (db) => (await getKv(db, 'current'))?.value || {};
 
 // Skriver et land som ny generasjon, peker på den og sletter de gamle
 export async function replaceCountry(db, country, zones, now = Date.now()) {
-  const cur = await current(db);
-  const gen = (cur[country]?.gen || 0) + 1;
-  const rows = zones.map((z) => db.prepare('INSERT INTO zones (country, gen, id, x0, y0, x1, y1, lo, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING')
-    .bind(country, gen, z.id, z.bb[0], z.bb[1], z.bb[2], z.bb[3], z.lo, JSON.stringify(z)));
+  const w = await beginCountry(db, country);
+  await w.add(zones);
+  return w.commit(now);
+}
+
+/**
+ * Skriver et land litt om gangen (side for side fra kilden), så store land ikke må ligge i minnet samtidig. Den nye
+ * generasjonen tas i bruk først ved commit(); abort() fjerner det som er skrevet.
+ */
+export async function beginCountry(db, country) {
+  const gen = ((await current(db))[country]?.gen || 0) + 1;
   await db.prepare('DELETE FROM zones WHERE country = ? AND gen = ?').bind(country, gen).run();
-  for (let i = 0; i < rows.length; i += 50) await db.batch(rows.slice(i, i + 50));
-  // Utstrekningen av sonene i landet, så et oppslag kan si om området er dekket (api.js)
-  const box = zones.length ? zones.reduce((b, z) => [Math.min(b[0], z.bb[0]), Math.min(b[1], z.bb[1]), Math.max(b[2], z.bb[2]), Math.max(b[3], z.bb[3])], [180, 90, -180, -90]) : null;
-  const next = { ...(await current(db)), [country]: { gen, at: now, n: zones.length, box } };
-  await putKv(db, 'current', next, now);
-  await db.prepare('DELETE FROM zones WHERE country = ? AND gen <> ?').bind(country, gen).run();
-  return next[country];
+  let n = 0, box = null;
+  return {
+    get n() { return n; },
+    async add(zones) {
+      // Setningene lages 50 om gangen, så hele landet aldri ligger som tekst i minnet
+      for (let i = 0; i < zones.length; i += 50) {
+        const part = zones.slice(i, i + 50);
+        await db.batch(part.map((z) => db.prepare('INSERT INTO zones (country, gen, id, x0, y0, x1, y1, lo, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING')
+          .bind(country, gen, z.id, z.bb[0], z.bb[1], z.bb[2], z.bb[3], z.lo, JSON.stringify(z))));
+        // Utstrekningen av sonene i landet, så et oppslag kan si om området er dekket (api.js)
+        for (const z of part) box = box ? [Math.min(box[0], z.bb[0]), Math.min(box[1], z.bb[1]), Math.max(box[2], z.bb[2]), Math.max(box[3], z.bb[3])] : z.bb.slice();
+      }
+      n += zones.length;
+    },
+    async commit(now = Date.now()) {
+      const next = { ...(await current(db)), [country]: { gen, at: now, n, box } };
+      await putKv(db, 'current', next, now);
+      await db.prepare('DELETE FROM zones WHERE country = ? AND gen <> ?').bind(country, gen).run();
+      return next[country];
+    },
+    abort: () => db.prepare('DELETE FROM zones WHERE country = ? AND gen = ?').bind(country, gen).run(),
+  };
 }
 
 // Sonene som overlapper et område [vest, sør, øst, nord], med nedre grense under maxLo meter. Bare generasjonen som
