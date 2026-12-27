@@ -15,8 +15,11 @@ const MAX_PTS = 400;
 
 // ---------- Lesing ----------
 
-const unesc = (s) => String(s).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-  .replace(/&quot;/g, '"').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/\s+/g, ' ').trim();
+// Tekst fra siden: taggene fjernes, entitetene leses i én omgang (så &amp;lt; blir &lt; og ikke <), og < og > tas bort
+const ENT = { nbsp: ' ', amp: '&', lt: '', gt: '', quot: '"', apos: "'" };
+const unesc = (s) => String(s).replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '')
+  .replace(/&(#\d+|[a-z]+);/gi, (m, e) => (e[0] === '#' ? String.fromCharCode(+e.slice(1)).replace(/[<>]/g, '') : ENT[e.toLowerCase()] ?? m))
+  .replace(/\s+/g, ' ').trim();
 
 /** Grader fra «685200N» eller «0181655E» (også med sekunder i desimal), eller null. */
 export function deg(v) {
