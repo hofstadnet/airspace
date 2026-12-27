@@ -7,7 +7,8 @@ import { ensureSchema, putKv, getKv } from '../../src/store.js';
 import { refresh } from '../../src/refresh.js';
 import * as api from '../../src/api.js';
 import { deg, sdLimit, parseSd, parseRows, desig, words, farthest, applyAip } from '../../src/aip.js';
-import { findEdition, menuLinks, aipStep, aipAreas } from '../../src/aipfetch.js';
+import { findEdition, menuLinks, aipStep, aipAreas, aipStatus, AIP_STALE } from '../../src/aipfetch.js';
+import { snapshot } from '../../src/status.js';
 import { fixMojibake } from '../../src/zones.js';
 
 // Én verdi i formatet «sd-spans»
@@ -159,10 +160,10 @@ test('aipStep henter sidene over flere kjøringer, og den nye utgaven tas i bruk
   const f = fakeFetch(aipRoutes());
   let r = await aipStep({ AIRSPACE_DB: db }, { now: 1, fetcher: f });
   assert.deepEqual([r.NO.ok, r.NO.edition, r.NO.next, r.NO.left], [true, null, 'E1/index.html', 2]); // indeks og meny, ingen sider ennå
-  assert.equal(await aipAreas(db, 'NO'), null);
+  assert.equal(await aipAreas(db, 'NO', 1), null);
   r = await aipStep({ AIRSPACE_DB: db }, { now: 2, fetcher: f });
   assert.deepEqual([r.NO.edition, r.NO.fetched, r.NO.left], ['E1/index.html', 2, 0]);
-  const a = await aipAreas(db, 'NO');
+  const a = await aipAreas(db, 'NO', 2);
   assert.equal(a.areas.length, 2);
   // Samme utgave: ingenting hentes før indeksen skal sjekkes igjen
   const n = f.calls.length;
@@ -210,4 +211,28 @@ test('henting med komplett AIP retter sonene, og en ny utgave gjør at landet he
   const again = await refresh({ AIRSPACE_DB: db, SOURCE_KEY: 'k' }, { now: later + 2, fetcher: f2 });
   assert.equal(again.countries.NO.ok, true);
   assert.equal((await getKv(db, 'check')).value.NO.aip.edition, 'E2/index.html');
+});
+
+test('en utgave som ikke er bekreftet på lenge, brukes ikke, og statussiden får vite det', async () => {
+  const db = fakeD1();
+  await ensureSchema(db);
+  await putKv(db, 'aip', AIP_CFG);
+  const f = fakeFetch(aipRoutes());
+  await aipStep({ AIRSPACE_DB: db }, { now: 1, fetcher: f });
+  await aipStep({ AIRSPACE_DB: db }, { now: 2, fetcher: f });
+  assert.equal((await aipStatus(db, 3)).job, 'ok');
+  // Indeksen svarer ikke lenger
+  const late = 3 * 864e5;
+  const r = await aipStep({ AIRSPACE_DB: db }, { now: late, fetcher: fakeFetch({}) });
+  assert.equal(r.NO.ok, false);
+  const s = await aipStatus(db, late);
+  assert.equal(s.job, 'late');
+  assert.equal(s.detail.error, '1 land feilet');
+  assert.equal((await aipAreas(db, 'NO', late)).areas.length, 2);
+  const old = 1 + AIP_STALE + 1;
+  assert.deepEqual(await aipAreas(db, 'NO', old), { edition: 'E1/index.html', stale: true, areas: [] });
+  assert.equal((await aipStatus(db, old)).detail.error, '1 land med utgått utgave');
+  const snap = await snapshot({ AIRSPACE_DB: db }, old);
+  assert.equal(snap.jobs.aip, 'late');
+  assert.ok(snap.detail.jobs.some((j) => j.id === 'aip'));
 });

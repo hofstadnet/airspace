@@ -14,6 +14,9 @@ import { parseSd, parseRows } from './aip.js';
 import { getKv, putKv } from './store.js';
 
 export const CHECK_EVERY = 6 * 3600 * 1000; // så ofte indekssiden sjekkes for ny utgave
+// Uten vellykket sjekk på så lenge regnes utgaven som ukjent: den kan være erstattet (en AIRAC-syklus er 28 dager)
+export const AIP_LATE = 2 * 864e5;
+export const AIP_STALE = 28 * 864e5;
 const PAGES_PER_RUN = 8;
 
 class AipError extends Error {}
@@ -67,7 +70,7 @@ export async function aipStep(env, { now = Date.now(), fetcher = fetch } = {}) {
         budget--;
         const idx = await get(fetcher, cc.index);
         const ed = findEdition(idx.html, idx.url, cc.current);
-        st.checkedAt = now;
+        st.checkedAt = now; st.okAt = now;
         if (ed.edition !== st.edition) {
           let pages = cc.pages.map((p) => ({ ...p, url: abs(p.path, ed.base) }));
           if (cc.menu) {
@@ -101,6 +104,8 @@ export async function aipStep(env, { now = Date.now(), fetcher = fetch } = {}) {
     } catch (e) {
       st.error = e instanceof AipError ? e.message : (e?.name || 'Error');
       st.at = now;
+      // Prøv igjen ved neste kjøring, ikke først om 6 timer
+      st.checkedAt = null;
       out[c] = { ok: false, error: st.error };
     }
     await putKv(db, key, st, now);
@@ -108,12 +113,32 @@ export async function aipStep(env, { now = Date.now(), fetcher = fetch } = {}) {
   return out;
 }
 
-/** Områdene i gjeldende utgave for et land, eller null når ingen utgave er komplett. */
-export async function aipAreas(db, c) {
+/** Områdene i gjeldende utgave for et land, eller null når ingen utgave er komplett. stale: utgaven er for gammel. */
+export async function aipAreas(db, c, now = Date.now()) {
   const st = (await getKv(db, `aip:${c}`))?.value;
   if (!st?.edition) return null;
+  // Utgaven er ikke bekreftet på lenge: den brukes ikke, så gamle data ikke vises som gjeldende
+  if (now - (st.okAt || st.complete || 0) > AIP_STALE) return { edition: st.edition, stale: true, areas: [] };
   const { results } = await db.prepare('SELECT v FROM app_kv WHERE k LIKE ?').bind(`aip:${c}:%`).all();
   const areas = [];
   for (const r of results || []) { try { areas.push(...JSON.parse(r.v)); } catch { /* en ødelagt side hoppes over */ } }
   return { edition: st.edition, complete: st.complete, areas };
+}
+
+/** Tilstanden for statussiden: { job, detail }. Bare tall og faste ord. */
+export async function aipStatus(db, now = Date.now()) {
+  const cfg = (await getKv(db, 'aip'))?.value;
+  const list = Object.keys(cfg?.countries || {});
+  if (!list.length) return null;
+  const st = await Promise.all(list.map(async (c) => (await getKv(db, `aip:${c}`))?.value || {}));
+  const okAt = Math.min(...st.map((s) => s.okAt || 0));
+  const job = st.some((s) => !s.edition) && !st.some((s) => s.okAt) ? 'never'
+    : st.some((s) => !s.okAt || now - s.okAt > AIP_LATE) ? 'late'
+      : st.some((s) => s.error) ? 'failed' : 'ok';
+  const iso = (t) => (t ? new Date(t).toISOString() : null);
+  const stale = st.filter((s) => now - (s.okAt || s.complete || 0) > AIP_STALE).length;
+  const failed = st.filter((s) => s.error).length;
+  return { job, detail: { id: 'aip', state: job, last_at: iso(Math.max(...st.map((s) => s.at || 0))), ok_at: iso(okAt), next_at: null, ms: null,
+    n: st.filter((s) => s.edition && now - (s.okAt || 0) <= AIP_STALE).length, every_h: 6,
+    error: stale ? `${stale} land med utgått utgave` : failed ? `${failed} land feilet` : null } };
 }

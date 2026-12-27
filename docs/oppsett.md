@@ -91,6 +91,9 @@ et rent omriss (bare rette linjer mellom hjørnene), og merkes ellers (`check.ab
 - Sidene hentes `pagesPerRun` om gangen over flere kjøringer (`aip:XX` viser hvor langt den har kommet, og
   `aip:XX:<n>` har områdene per side). En ny utgave tas i bruk først når alle sidene er hentet, og da hentes landet
   på nytt. Hva som ble rettet, lagt til og merket, står i `check` under `aip`.
+- Alt går av seg selv: ingen utgave legges inn for hånd. Statussiden får jobben `aip`: `late` når indeksen ikke er
+  sjekket på 2 døgn, `failed` når siste forsøk feilet. Er utgaven ikke bekreftet på 28 døgn (en AIRAC-syklus), brukes
+  den ikke lenger, så gamle data ikke vises som gjeldende. Da står `stale` under `aip` i `check`.
 - Kontrollen kan ikke rette omriss med buer, sirkler eller grenser langs kysten eller riksgrensen. De merkes med
   største avstand i km (`was`).
 

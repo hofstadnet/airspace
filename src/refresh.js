@@ -68,7 +68,8 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
       }
       // Den offisielle publikasjonen går foran: omriss, høyder og klasse rettes der den gir et rent omriss
       if (aipCfg[c]) {
-        const ar = await aipAreas(db, c);
+        const ar = await aipAreas(db, c, now);
+        if (ar?.stale) checks[c] = { ...(checks[c] || { at: now }), aip: { at: now, edition: ar.edition, stale: true } };
         if (ar?.areas.length) {
           const { zones: fixed, sum } = applyAip(all, ar.areas, { country: c, edition: ar.edition, codes: aipCfg[c].codes || [] });
           all = fixed;

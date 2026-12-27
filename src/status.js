@@ -4,6 +4,7 @@
 import { getKv, current } from './store.js';
 import { checkConfig } from './fetch.js';
 import { MAX_AGE, MORE_AGE } from './refresh.js';
+import { aipStatus } from './aipfetch.js';
 
 const SLACK = 6 * 3600 * 1000; // en kjøring kan feile før et land regnes som gammelt
 
@@ -20,12 +21,13 @@ export async function snapshot(env, now = Date.now()) {
   const job = !cfg || !ran ? 'never' : freshMain < main.length ? 'late' : ran.ok === false ? 'failed' : 'ok';
   const zones = Object.values(cur).some((v) => v?.n > 0);
   const state = job === 'ok' ? 'ok' : !zones ? 'down' : 'degraded';
+  const aip = await aipStatus(db, now).catch(() => null);
   let rows = null;
   try { rows = (await db.prepare('SELECT count(*) AS n FROM zones').first())?.n ?? null; } catch { rows = null; }
   return {
     schema: 'hofstadnet-status/1', service: 'airspace', version: null, at: new Date(now).toISOString(),
     ok: state === 'ok', state,
-    jobs: { airspace: job, ...(nraw?.value?.sync ? { notam: notamJob(nstate?.value, nlast?.value, now) } : {}) },
+    jobs: { airspace: job, ...(nraw?.value?.sync ? { notam: notamJob(nstate?.value, nlast?.value, now) } : {}), ...(aip ? { aip: aip.job } : {}) },
     sources: { total: main.length + more.length, fresh: freshMain + freshMore },
     // Kallene måles ikke ennå: null betyr «ikke målt», ikke null kall
     api_24h: { requests: null, errors: null, slow: null, avg_ms: null },
@@ -34,7 +36,7 @@ export async function snapshot(env, now = Date.now()) {
     backup: null,
     size: { db_bytes: null, rows },
     // Detaljene per jobb (valgfritt felt i hofstadnet-status/1): når den sist gikk og lyktes, neste kjøring og antall
-    detail: { jobs: [jobDetail(job, ran, cur, now), ...(nraw?.value?.sync ? [notamDetail(nstate?.value, nlast?.value, now)] : [])] },
+    detail: { jobs: [jobDetail(job, ran, cur, now), ...(nraw?.value?.sync ? [notamDetail(nstate?.value, nlast?.value, now)] : []), ...(aip ? [aip.detail] : [])] },
   };
 }
 
