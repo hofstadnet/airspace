@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { fakeD1 } from '../support/d1.mjs';
 import { ensureSchema, putKv, getKv } from '../../src/store.js';
-import { sync, notams, scanArrayObjects, fromFeature, wanted } from '../../src/notams.js';
+import { sync, notams, scanArrayObjects, fromFeature, wanted, textArea } from '../../src/notams.js';
 
 const API = 'https://notam.example.invalid/api';
 const CFG = { use: 'prod', sync: true, show: true, credit: { label: 'Prøvekilden', href: 'https://kilde.example.invalid/' }, notice: 'Prøvemerknad.', prod: { token: 'https://notam.example.invalid/auth/token', api: API }, test: { token: 'https://notam.example.invalid/auth/token', api: API }, prefixes: ['XX'] };
@@ -132,4 +132,14 @@ test('qCircle leser sentrum og radius fra Q-linjen, og hopper over hele regionen
   assert.deepEqual(qCircle('Q) XXXX/QWULW/IV/BO /W /000/049/3330S07015W004'), { lat: -33.5, lon: -70.25, nm: 4 });
   assert.equal(qCircle('Q) XXXX/QKKKK/K/K/K/000/999/6000N01000E999'), null);
   assert.equal(qCircle('ingen Q-linje'), null);
+});
+
+test('textArea leser hjørnene i teksten, og bare et løp med minst tre punkter', () => {
+  const t = 'CHANGE XXD901 PROVE LATERAL LIMITS TO READ 685116N 0181833E -\n685119N 0182158E - 684725N 0183122E - 684026N 0183208E - 684140N\n0180818E - 684916N 0181112E - (685116N 0181833E) AND UPPER LIMIT';
+  const a = textArea(t);
+  assert.equal(a.length, 6);
+  assert.deepEqual(a[0], [18.30917, 68.85444]);
+  assert.equal(textArea('CIRCLE RADIUS 2NM CENTRE 6845N01822E'), null);
+  assert.equal(textArea('PSN 6845N01822E AND 6846N01823E'), null);
+  assert.equal(textArea(''), null);
 });
