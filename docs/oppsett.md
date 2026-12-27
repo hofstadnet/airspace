@@ -100,6 +100,9 @@ et rent omriss (bare rette linjer mellom hjørnene), og merkes ellers (`check.ab
 `tokens`: tokenene for `/v1/` (valgfri): `{ "<navn>": "<SHA-256 av tokenet i hex>" }`. Selve tokenet gis til den som
 skal bruke det, og står ikke noe sted her.
 
+Land uten kontroll og AIP skrives side for side mens de hentes, så store land ikke må ligge i minnet samtidig. Den nye
+utgaven av landet tas i bruk først når alle sidene er skrevet.
+
 Hentingen kjører hver time. Et land som feiler, prøves igjen tidligst etter 6 timer. Etter at `source` er lagt inn, kan
 den startes med en gang ved å publisere på nytt (Actions → Build → Run workflow) og vente på neste kjøring, eller
 lokalt med `curl "http://localhost:4344/__scheduled"` under `npm run dev`.

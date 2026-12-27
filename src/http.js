@@ -41,6 +41,6 @@ export async function handle(req, env) {
   else if (url.pathname === '/v1/at') r = await api.at(env.AIRSPACE_DB, { lat: q.get('lat'), lon: q.get('lon') });
   else if (url.pathname === '/v1/info') r = await api.info(env.AIRSPACE_DB);
   else return json({ ok: false, error: 'Ikke funnet' }, 404);
-  console.log(JSON.stringify({ msg: 'http', token: name, path: url.pathname, ok: r.ok }));
+  console.log(JSON.stringify({ msg: 'http', path: url.pathname, ok: r.ok }));
   return json(r, r.ok ? 200 : 400);
 }
