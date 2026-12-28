@@ -105,7 +105,7 @@ utgaven av landet tas i bruk først når alle sidene er skrevet. Sidene må komm
 siste, eller et antall sider (`totalPages`) som endrer seg underveis, er en feil, og den forrige utgaven beholdes. Det
 gjelder begge veiene, med og uten kontroll og AIP.
 
-Hentingen kjører hver time. Et land som feiler, prøves igjen tidligst etter 6 timer. Etter at `source` er lagt inn, kan
+Hentingen kjører hver time. Et land som feiler, prøves igjen tidligst etter 6 timer. Svarer ikke kontrollkilden (`control`), beholdes forrige utgave av landene den dekker i opptil 3 døgn, så sonene som bare finnes der, ikke forsvinner; etter det hentes landet uten kontrollen. Etter at `source` er lagt inn, kan
 den startes med en gang ved å publisere på nytt (Actions → Build → Run workflow) og vente på neste kjøring, eller
 lokalt med `curl "http://localhost:4344/__scheduled"` under `npm run dev`.
 

@@ -3,6 +3,7 @@
 // Workers). Et land som trenger flere sider enn det er igjen, hentes helt ved neste kjøring, så det aldri byttes
 // halvt. Kontrollen mot den andre kilden gjøres for landene den dekker. En feil i ett land rører ikke det som er
 // lagret for landet, og landet prøves tidligst igjen etter 6 timer. Et svar med mye færre soner enn sist lagres ikke.
+// Svarer ikke kontrollkilden, beholdes landene den dekker i opptil 3 døgn, så sonene bare den har, ikke forsvinner.
 import { checkConfig, fetchCountry, SourceError, DeferError } from './fetch.js';
 import { fetchControl, compare } from './check.js';
 import { getKv, putKv, current, replaceCountry, beginCountry } from './store.js';
@@ -13,6 +14,8 @@ export const MAX_AGE = 20 * 3600 * 1000;
 export const MORE_AGE = 7 * 864e5;
 const RETRY = 6 * 3600 * 1000;
 const MIN_SHARE = 0.5;
+// Svarer ikke kontrollkilden, beholdes forrige utgave av landene den dekker (med sonene bare den har) i opptil så lenge
+const CTRL_WAIT = 3 * 864e5;
 
 /** Landene som skal hentes nå, i rekkefølge. */
 export function due(c, cur, failed, now, force = false) {
@@ -57,6 +60,8 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
       // Landet første i køen får hele budsjettet, de neste bare det som er igjen
       const maxPages = pages ? cfg.pagesPerRun - pages : Math.max(cfg.pagesPerRun, 25);
       const before0 = cur[c]?.n || 0;
+      // Uten kontrollen ville sonene som bare finnes der (og rettelsene fra den), forsvinne fra landet til neste henting
+      if (ctrlError && ctrlFor.has(c) && cur[c]?.at && now - cur[c].at < CTRL_WAIT) throw new SourceError('kontrollkilden svarte ikke, forrige utgave beholdes');
       if (!(control && ctrlFor.has(c)) && !aipCfg[c]) {
         // Uten kontroll skrives landet side for side, så store land ikke må ligge i minnet samtidig
         const w = await beginCountry(db, c);
