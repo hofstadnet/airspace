@@ -221,3 +221,21 @@ test('en tom side før den siste, eller et antall sider som endrer seg, gir inge
     assert.equal((await api.zones(env.AIRSPACE_DB, { bbox: [15.5, 67.5, 16.5, 68.5] })).zones.length, 3);
   }
 });
+
+test('svarer ikke kontrollkilden, beholdes forrige utgave med sonene bare den har, i opptil tre døgn', async () => {
+  const db = fakeD1();
+  await ensureSchema(db);
+  await putKv(db, 'source', SOURCE);
+  await putKv(db, 'control', { ...CONTROL, addMissing: true });
+  const env = { AIRSPACE_DB: db, SOURCE_KEY: 'k' };
+  await refresh(env, { now: 1000, fetcher: fakeFetch(routes()) });
+  const n0 = (await current(db)).NO.n;
+  const down = { ...routes(), 'https://control.example.invalid/zones.geojson': new Response('x', { status: 503 }) };
+  const later = 1000 + 21 * 3600e3;
+  const r = await refresh(env, { now: later, fetcher: fakeFetch(down) });
+  assert.deepEqual(r.countries.NO, { ok: false, error: 'kontrollkilden svarte ikke, forrige utgave beholdes' });
+  assert.equal((await current(db)).NO.n, n0);
+  // Etter tre døgn hentes landet uten kontrollen
+  const r2 = await refresh(env, { now: 1000 + 3.1 * 864e5, fetcher: fakeFetch({ ...down, 'https://control.example.invalid/zones.geojson': new Response('x', { status: 503 }) }) });
+  assert.equal(r2.countries.NO.ok, true);
+});
