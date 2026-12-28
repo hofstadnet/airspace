@@ -2,6 +2,7 @@
 //   app_kv  oppsettet (source, control) og hva som gjelder nå (current, check, last)
 //   zones   sonene, én rad per sone og generasjon. Et land byttes ved å skrive en ny generasjon og så peke på den,
 //           så et oppslag aldri ser et halvt land.
+import { SourceError } from './fetch.js';
 
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS app_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, at INTEGER NOT NULL)',
@@ -59,6 +60,10 @@ export async function beginCountry(db, country) {
       n += zones.length;
     },
     async commit(now = Date.now()) {
+      // Antallet som faktisk er lagret, må være antallet som ble skrevet: like id-er (samme side to ganger) gir færre
+      // rader, og da tas ikke generasjonen i bruk
+      const rows = (await db.prepare('SELECT count(*) AS n FROM zones WHERE country = ? AND gen = ?').bind(country, gen).first())?.n ?? 0;
+      if (rows !== n) { await db.prepare('DELETE FROM zones WHERE country = ? AND gen = ?').bind(country, gen).run(); throw new SourceError(`${n - rows} like soner`); }
       const next = { ...(await current(db)), [country]: { gen, at: now, n, box } };
       await putKv(db, 'current', next, now);
       await db.prepare('DELETE FROM zones WHERE country = ? AND gen <> ?').bind(country, gen).run();

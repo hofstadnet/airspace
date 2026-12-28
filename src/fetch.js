@@ -36,6 +36,7 @@ export function checkConfig(cfg) {
 export async function fetchCountry(cfg, key, country, { fetcher = fetch, maxPages = PAGE_MAX, onPage = null } = {}) {
   const c = checkConfig(cfg), parse = FORMATS[c.format];
   let zones = [], skipped = 0, n = 0, first = 0;
+  const ids = new Set();
   for (let page = 1; page <= PAGE_MAX; page++) {
     const u = new URL(c.url);
     u.searchParams.set('country', country);
@@ -50,6 +51,8 @@ export async function fetchCountry(cfg, key, country, { fetcher = fetch, maxPage
     const items = Array.isArray(j?.items) ? j.items : null;
     if (!items) throw new SourceError('svaret har ingen liste');
     const total = Number(j.totalPages) || 1;
+    // Siden kilden sier den har sendt, må være den som ble bedt om (samme side to ganger eller feil rekkefølge)
+    if (j.page != null && Number(j.page) !== page) throw new SourceError(`fikk side ${Number(j.page) || '?'} for side ${page}`);
     j = null;
     if (page === 1 && total > PAGE_MAX) throw new SourceError('for mange sider');
     if (page === 1 && total > maxPages) throw new DeferError(total);
@@ -58,6 +61,8 @@ export async function fetchCountry(cfg, key, country, { fetcher = fetch, maxPage
     if (!items.length && page < total) throw new SourceError(`side ${page} av ${total} er tom`);
     const got = [];
     for (let i = 0; i < items.length; i++) { const z = parse(items[i]); items[i] = null; if (z) got.push(z); else skipped++; }
+    // Samme sone to ganger (gjentatt side): da stemmer ikke antallet, og landet byttes ikke
+    for (const z of got) { if (ids.has(z.id)) throw new SourceError('samme sone på flere sider'); ids.add(z.id); }
     n += got.length;
     if (onPage) await onPage(got); else zones = zones.concat(got);
     if (page >= total) return { zones, n, skipped, pages: page };

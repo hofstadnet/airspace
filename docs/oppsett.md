@@ -102,7 +102,9 @@ skal bruke det, og står ikke noe sted her.
 
 Land uten kontroll og AIP skrives side for side mens de hentes, så store land ikke må ligge i minnet samtidig. Den nye
 utgaven av landet tas i bruk først når alle sidene er skrevet. Sidene må komme som en hel rekke: en tom side før den
-siste, eller et antall sider (`totalPages`) som endrer seg underveis, er en feil, og den forrige utgaven beholdes. Det
+siste, eller et antall sider (`totalPages`) som endrer seg underveis, er en feil, og den forrige utgaven beholdes. Det samme
+gjelder en side som sier at den er en annen side enn den som ble bedt om (`page`), samme sone på flere sider, og færre
+lagrede rader enn skrevne (like id-er). Det
 gjelder begge veiene, med og uten kontroll og AIP.
 
 Hentingen kjører hver time. Et land som feiler, prøves igjen tidligst etter 6 timer. Svarer ikke kontrollkilden (`control`), beholdes forrige utgave av landene den dekker i opptil 3 døgn, så sonene som bare finnes der, ikke forsvinner; etter det hentes landet uten kontrollen. Etter at `source` er lagt inn, kan
@@ -138,6 +140,9 @@ beholdes den forrige generasjonen; gir neste fulle henting omtrent like få, tas
   endringen i fila, fordi fila kan være laget en stund før den hentes. Kilden tillater én full henting per døgn, også når den
   feiler, så forsøket lagres før fila hentes (`fullTry`), og et nytt forsøk i samme miljø venter et døgn. Imens
   fortsetter endringene hvis de vi har, er under et døgn gamle.
+- **Ugyldige poster** (ikke JSON eller uten id) telles. I den fulle fila tåles høyst 5 eller 0,1 % (og aldri over en
+  tidel), og antallet står i «notam_state» (`bad`). I endringene gjør én ugyldig post hele svaret ugyldig. Et svar med
+  `status` ulik `Success` er en feil, også med HTTP 200. En tom liste med endringer er gyldig.
 - **Endringer** ellers: alt som er endret siden forrige henting, med ett minutts overlapp. Kansellerte fjernes. Et
   svar som ikke er JSON eller mangler lista (`data.geojson`), er en feil og ikke «ingen endringer»: `deltaAt` og
   `syncAt` blir stående, så neste kall henter fra samme sted, og `updatedAt` og `stale` viser hvor gammelt det er.
