@@ -197,7 +197,7 @@ test('et land med flere sider enn det er igjen av budsjettet, hentes helt ved ne
   await ensureSchema(db);
   await putKv(db, 'source', { ...SOURCE, countries: ['NO', 'SE'], pagesPerRun: 2 });
   const env = { AIRSPACE_DB: db, SOURCE_KEY: 'k' };
-  const f = fakeFetch({ 'https://source.example.invalid/api/zones': (u) => (u.searchParams.get('country') === 'SE' ? page(items.slice(0, 1), Number(u.searchParams.get('page')), 2) : page(items)) });
+  const f = fakeFetch({ 'https://source.example.invalid/api/zones': (u) => (u.searchParams.get('country') === 'SE' ? page(items.slice(Number(u.searchParams.get('page')) - 1, Number(u.searchParams.get('page'))), Number(u.searchParams.get('page')), 2) : page(items)) });
   const r = await refresh(env, { now: 1, fetcher: f });
   assert.equal(r.countries.NO.ok, true);
   assert.equal(r.countries.SE, undefined, 'Sverige er ikke hentet halvt');
@@ -238,4 +238,30 @@ test('svarer ikke kontrollkilden, beholdes forrige utgave med sonene bare den ha
   // Etter tre døgn hentes landet uten kontrollen
   const r2 = await refresh(env, { now: 1000 + 3.1 * 864e5, fetcher: fakeFetch({ ...down, 'https://control.example.invalid/zones.geojson': new Response('x', { status: 503 }) }) });
   assert.equal(r2.countries.NO.ok, true);
+});
+
+test('samme side flere ganger eller feil siderekkefølge gir ingen ny generasjon, med og uten kontroll', async () => {
+  for (const ctrl of [false, true]) {
+    const env = await setup({ control: ctrl });
+    await refresh(env, { now: 1000, fetcher: fakeFetch(routes()) });
+    const later = 1000 + 21 * 3600e3;
+    // Kilden svarer med første side uansett hvilken side som er bedt om (med riktig sidetall i svaret)
+    const same = await refresh(env, { now: later, fetcher: fakeFetch({ ...routes(), 'https://source.example.invalid/api/zones': () => ({ ...page(items.slice(0, 3), 1, 3), page: undefined }) }) });
+    assert.deepEqual(same.countries.NO, { ok: false, error: 'samme sone på flere sider' }, ctrl ? 'med kontroll' : 'uten kontroll');
+    // Kilden sier selv at den sendte side 1 da side 2 ble bedt om
+    const wrong = await refresh(env, { now: later + 7 * 3600e3, fetcher: fakeFetch({ ...routes(), 'https://source.example.invalid/api/zones': () => page(items.slice(0, 3), 1, 3) }) });
+    assert.deepEqual(wrong.countries.NO, { ok: false, error: 'fikk side 1 for side 2' });
+    assert.equal((await current(env.AIRSPACE_DB)).NO.gen, 1);
+  }
+});
+
+test('lagringen tar ikke i bruk en generasjon der like id-er ga færre rader enn skrevet', async () => {
+  const { beginCountry } = await import('../../src/store.js');
+  const db = fakeD1();
+  await ensureSchema(db);
+  const w = await beginCountry(db, 'NO');
+  const z = { id: 'a', bb: [1, 1, 2, 2], lo: 0 };
+  await w.add([z, z]);
+  await assert.rejects(w.commit(1), /1 like soner/);
+  assert.equal((await current(db)).NO, undefined);
 });

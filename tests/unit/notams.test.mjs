@@ -221,3 +221,33 @@ test('mye færre NOTAM enn sist tas først i bruk når neste fulle henting gir d
   assert.deepEqual([r2.ok, r2.n], [true, 10]);
   assert.equal((await getKv(env.AIRSPACE_DB, 'notam_state')).value.few, undefined);
 });
+
+test('ugyldige poster: mange i fila eller én i endringene gir feil, og markøren og generasjonen blir stående', async () => {
+  const env = await setup();
+  await sync(env, { now: NOW, fetcher: fetcher() });
+  const before = (await getKv(env.AIRSPACE_DB, 'notam_state')).value;
+  // Fila: to poster, der den ene ikke kan leses
+  const raw = `{"type":"FeatureCollection","features":[${JSON.stringify(feat('n1', 'XXAA'))},{"type":"Feature","properties":{"coreNOTAMData":{"notam":{"text":"uten id"}}}}]}`;
+  const file = async (url) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/auth/token')) return Response.json({ access_token: 't' });
+    if (u.searchParams.get('classification')) return Response.json({ status: 'Success', data: { url: 'https://files.example.invalid/il.gz' } });
+    return new Response(gzipSync(raw));
+  };
+  const r = await sync(env, { now: NOW + 24.5 * H, fetcher: file });
+  assert.deepEqual([r.ok, r.error], [false, '1 ugyldige NOTAM i fila']);
+  assert.equal((await getKv(env.AIRSPACE_DB, 'notam_state')).value.gen, before.gen);
+  // Endringene: én ugyldig post, eller en feilstatus, flytter ikke markøren. En tom liste gjør det.
+  const env2 = await setup();
+  await sync(env2, { now: NOW, fetcher: fetcher() });
+  const st0 = (await getKv(env2.AIRSPACE_DB, 'notam_state')).value;
+  for (const body of [{ status: 'Success', data: { geojson: [feat('n9', 'XXAA'), { type: 'Feature', properties: {} }] } }, { status: 'Error', data: { geojson: [] } }]) {
+    const f = async (url) => (new URL(url).pathname.endsWith('/auth/token') ? Response.json({ access_token: 't' }) : Response.json(body));
+    const d = await sync(env2, { now: NOW + 5 * 60e3, fetcher: f });
+    assert.equal(d.ok, false);
+    assert.deepEqual([(await getKv(env2.AIRSPACE_DB, 'notam_state')).value.deltaAt], [st0.deltaAt]);
+  }
+  const ok = await sync(env2, { now: NOW + 10 * 60e3, fetcher: fetcher({ delta: [] }) });
+  assert.deepEqual([ok.ok, ok.kind, ok.changed], [true, 'delta', 0]);
+  assert.equal((await getKv(env2.AIRSPACE_DB, 'notam_state')).value.syncAt, NOW + 10 * 60e3);
+});
