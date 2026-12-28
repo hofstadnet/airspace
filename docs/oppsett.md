@@ -101,7 +101,9 @@ et rent omriss (bare rette linjer mellom hjørnene), og merkes ellers (`check.ab
 skal bruke det, og står ikke noe sted her.
 
 Land uten kontroll og AIP skrives side for side mens de hentes, så store land ikke må ligge i minnet samtidig. Den nye
-utgaven av landet tas i bruk først når alle sidene er skrevet.
+utgaven av landet tas i bruk først når alle sidene er skrevet. Sidene må komme som en hel rekke: en tom side før den
+siste, eller et antall sider (`totalPages`) som endrer seg underveis, er en feil, og den forrige utgaven beholdes. Det
+gjelder begge veiene, med og uten kontroll og AIP.
 
 Hentingen kjører hver time. Et land som feiler, prøves igjen tidligst etter 6 timer. Etter at `source` er lagt inn, kan
 den startes med en gang ved å publisere på nytt (Actions → Build → Run workflow) og vente på neste kjøring, eller
@@ -129,12 +131,16 @@ Hentingen (`src/notams.js`, hvert 5. minutt når `sync` er `true`):
 
 - **Full henting** én gang i døgnet: hele klassen INTERNATIONAL som én fil, lest bit for bit. Bare NOTAM der stedet
   eller regionen begynner med et prefiks i `prefixes`, lagres, som en ny generasjon i tabellen `notams`. Den byttes inn
-  først når fila er lest ferdig. Full henting gjøres også når siste endringshenting er over 23 timer gammel, fordi
+  først når fila er lest ferdig og JSON-en er lukket: en fil som slutter midt i (avkortet uten feil i overføringen),
+gir en feil, og resten av den nye generasjonen slettes. Gir fila under halvparten så mange NOTAM som sist (minst 50),
+beholdes den forrige generasjonen; gir neste fulle henting omtrent like få, tas den i bruk. Full henting gjøres også når siste endringshenting er over 23 timer gammel, fordi
   kilden bare ser 24 timer tilbake, og når `use` er byttet. Endringene etter en full henting tas fra den nyeste
   endringen i fila, fordi fila kan være laget en stund før den hentes. Kilden tillater én full henting per døgn, også når den
   feiler, så forsøket lagres før fila hentes (`fullTry`), og et nytt forsøk i samme miljø venter et døgn. Imens
   fortsetter endringene hvis de vi har, er under et døgn gamle.
-- **Endringer** ellers: alt som er endret siden forrige henting, med ett minutts overlapp. Kansellerte fjernes.
+- **Endringer** ellers: alt som er endret siden forrige henting, med ett minutts overlapp. Kansellerte fjernes. Et
+  svar som ikke er JSON eller mangler lista (`data.geojson`), er en feil og ikke «ingen endringer»: `deltaAt` og
+  `syncAt` blir stående, så neste kall henter fra samme sted, og `updatedAt` og `stale` viser hvor gammelt det er.
   Utløpte kommer ikke med i endringene. Oppslaget tar bare med NOTAM som fortsatt gjelder ut fra sluttiden, og de
   fjernes ved neste fulle henting.
 - `app_kv` «notam_state» har generasjonen og tidene, «notam_last» siste kjøring. Statussiden får jobben `notam`

@@ -30,11 +30,12 @@ export function checkConfig(cfg) {
 }
 
 // Alle sonene i ett land, side for side. Kaster ved første feil, så et halvt land aldri erstatter et helt. Har landet
-// flere sider enn maxPages, kastes DeferError etter første side, så landet aldri hentes halvt.
+// flere sider enn maxPages, kastes DeferError etter første side, så landet aldri hentes halvt. Sidesekvensen må være
+// komplett: en tom side før den siste, eller et antall sider som endrer seg underveis, er en feil.
 // Med onPage gis sonene videre side for side (og holdes ikke i minnet), ellers samlet i zones.
 export async function fetchCountry(cfg, key, country, { fetcher = fetch, maxPages = PAGE_MAX, onPage = null } = {}) {
   const c = checkConfig(cfg), parse = FORMATS[c.format];
-  let zones = [], skipped = 0, n = 0;
+  let zones = [], skipped = 0, n = 0, first = 0;
   for (let page = 1; page <= PAGE_MAX; page++) {
     const u = new URL(c.url);
     u.searchParams.set('country', country);
@@ -52,11 +53,14 @@ export async function fetchCountry(cfg, key, country, { fetcher = fetch, maxPage
     j = null;
     if (page === 1 && total > PAGE_MAX) throw new SourceError('for mange sider');
     if (page === 1 && total > maxPages) throw new DeferError(total);
+    if (page === 1) first = total;
+    else if (total !== first) throw new SourceError(`antall sider endret seg (${first} → ${total})`);
+    if (!items.length && page < total) throw new SourceError(`side ${page} av ${total} er tom`);
     const got = [];
     for (let i = 0; i < items.length; i++) { const z = parse(items[i]); items[i] = null; if (z) got.push(z); else skipped++; }
     n += got.length;
     if (onPage) await onPage(got); else zones = zones.concat(got);
-    if (page >= total || !items.length) return { zones, n, skipped, pages: page };
+    if (page >= total) return { zones, n, skipped, pages: page };
   }
   throw new SourceError('for mange sider');
 }

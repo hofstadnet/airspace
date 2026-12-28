@@ -20,6 +20,7 @@ export const STALE = 30 * 60e3;
 // feil gir ikke nye forsøk hvert 5. minutt. Byttes miljøet (use), kan det prøves igjen der.
 export const FULL_TRY = 24 * 3600e3 + 5 * 60e3; // eldre enn dette: siden sier at NOTAM kan være utdatert
 const MAX_NOTAMS = 20000;
+const MIN_SHARE = 0.5;
 
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS notams (gen INTEGER NOT NULL, id TEXT NOT NULL, fir TEXT, loc TEXT, starts INTEGER, ends INTEGER, x0 REAL, y0 REAL, x1 REAL, y1 REAL, data TEXT NOT NULL, PRIMARY KEY (gen, id))',
@@ -110,15 +111,19 @@ export const wanted = (x, prefixes) => prefixes.some((p) => (x.loc && x.loc.star
 
 /**
  * Leser objektene i en lang JSON-strøm som ligger rett i en liste (som features i GeoJSON), ett om gangen, uten å holde
- * hele fila i minnet. onObject får teksten til hvert objekt.
+ * hele fila i minnet. onObject får teksten til hvert objekt. Kaster når strømmen slutter før JSON-en er lukket
+ * (avkortet fil), så en halv fil aldri blir en ny generasjon.
  */
 export async function scanArrayObjects(stream, onObject) {
   const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
   const stack = []; // '[' eller '{'
-  let inStr = false, esc = false, cap = null, capDepth = -1;
+  let inStr = false, esc = false, cap = null, capDepth = -1, opened = false;
   for (;;) {
     const { value, done } = await reader.read();
-    if (done) break;
+    if (done) {
+      if (!opened || stack.length || inStr || cap !== null) throw new NotamError('fila er avkortet');
+      break;
+    }
     let from = 0;
     for (let i = 0; i < value.length; i++) {
       const ch = value[i];
@@ -127,6 +132,7 @@ export async function scanArrayObjects(stream, onObject) {
       if (ch === '{' || ch === '[') {
         if (ch === '{' && cap === null && stack[stack.length - 1] === '[') { cap = ''; from = i; capDepth = stack.length; }
         stack.push(ch);
+        opened = true;
       } else if (ch === '}' || ch === ']') {
         stack.pop();
         if (ch === '}' && cap !== null && stack.length === capDepth) {
@@ -189,22 +195,35 @@ export async function fullSync(env, cfg, token, { now = Date.now(), fetcher = fe
   await db.prepare('DELETE FROM notams WHERE gen = ?').bind(gen).run();
   let seen = 0, kept = 0, batch = [], newest = 0;
   const flush = async () => { if (batch.length) { await db.batch(batch); batch = []; } };
-  await scanArrayObjects(await maybeGunzip(file), async (s) => {
-    let f; try { f = JSON.parse(s); } catch { return; }
-    const x = fromFeature(f);
-    if (!x) return;
-    seen++;
-    if (x.updated > newest) newest = x.updated;
-    if (!wanted(x, cfg.prefixes) || x.cancelled) return;
-    if (++kept > MAX_NOTAMS) throw new NotamError('for mange NOTAM');
-    batch.push(insert(db, gen, x));
-    if (batch.length >= 50) await flush();
-  });
-  await flush();
-  if (!seen) throw new NotamError('fila hadde ingen NOTAM');
+  try {
+    await scanArrayObjects(await maybeGunzip(file), async (s) => {
+      let f; try { f = JSON.parse(s); } catch { return; }
+      const x = fromFeature(f);
+      if (!x) return;
+      seen++;
+      if (x.updated > newest) newest = x.updated;
+      if (!wanted(x, cfg.prefixes) || x.cancelled) return;
+      if (++kept > MAX_NOTAMS) throw new NotamError('for mange NOTAM');
+      batch.push(insert(db, gen, x));
+      if (batch.length >= 50) await flush();
+    });
+    await flush();
+    if (!seen) throw new NotamError('fila hadde ingen NOTAM');
+    // Mye færre NOTAM enn sist er trolig en feil hos kilden: den forrige generasjonen beholdes. Gir neste fulle henting
+    // omtrent like få, er nedgangen ekte og tas i bruk, så tjenesten ikke blir stående fast.
+    if (state.use === cfg.use && state.n >= 50 && kept < state.n * MIN_SHARE && !(state.few && kept >= state.few.kept * 0.8)) {
+      await putKv(db, 'notam_state', { ...((await getKv(db, 'notam_state'))?.value || state), few: { at: now, kept } }, now);
+      throw new NotamError(`bare ${kept} NOTAM (sist ${state.n})`);
+    }
+  } catch (e) {
+    // Ingenting av en halv generasjon blir liggende
+    await db.prepare('DELETE FROM notams WHERE gen = ?').bind(gen).run();
+    throw e;
+  }
   // Fila kan være laget en stund før den hentes: endringene tas fra den nyeste endringen i fila, ikke fra nå
   const from = newest && newest < now ? Math.max(newest, now - 23 * 3600e3) : now;
-  const next = { ...state, gen, fullAt: now, deltaAt: from, syncAt: now, fileAt: newest || null, n: kept, seen, use: cfg.use };
+  const { few: _few, ...rest } = state;
+  const next = { ...rest, gen, fullAt: now, deltaAt: from, syncAt: now, fileAt: newest || null, n: kept, seen, use: cfg.use };
   await putKv(db, 'notam_state', next, now);
   await db.prepare('DELETE FROM notams WHERE gen <> ?').bind(gen).run();
   return { kind: 'full', n: kept, seen };
@@ -216,8 +235,11 @@ export async function deltaSync(env, cfg, token, { now = Date.now(), fetcher = f
   const state = (await getKv(db, 'notam_state'))?.value || {};
   const since = new Date(state.deltaAt - OVERLAP).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const r = await api(cfg, token, { lastUpdatedDate: since }, { fetcher });
+  // Et svar som ikke er JSON, eller som mangler lista, er en feil og ikke «ingen endringer»: markøren blir stående, så
+  // neste kall henter fra samme sted
   const j = await r.json().catch(() => null);
-  const list = Array.isArray(j?.data?.geojson) ? j.data.geojson : [];
+  if (!Array.isArray(j?.data?.geojson)) throw new NotamError('endringene hadde ugyldig svar');
+  const list = j.data.geojson;
   let up = 0, gone = 0;
   const stmts = [];
   for (const f of list) {
