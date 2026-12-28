@@ -206,3 +206,18 @@ test('et land med flere sider enn det er igjen av budsjettet, hentes helt ved ne
   const r2 = await refresh(env, { now: 2, fetcher: f });
   assert.equal(r2.countries.SE.ok, true);
 });
+
+test('en tom side før den siste, eller et antall sider som endrer seg, gir ingen ny generasjon', async () => {
+  for (const ctrl of [false, true]) {
+    const env = await setup({ control: ctrl });
+    await refresh(env, { now: 1000, fetcher: fakeFetch(routes()) });
+    const later = 1000 + 21 * 3600e3;
+    const pages = (list) => (u) => { const p = Number(u.searchParams.get('page')); return list[p - 1]; };
+    const empty = await refresh(env, { now: later, fetcher: fakeFetch({ ...routes(), 'https://source.example.invalid/api/zones': pages([page(items.slice(0, 3), 1, 3), page([], 2, 3), page(items.slice(3), 3, 3)]) }) });
+    assert.deepEqual(empty.countries.NO, { ok: false, error: 'side 2 av 3 er tom' }, ctrl ? 'med kontroll' : 'uten kontroll');
+    const moved = await refresh(env, { now: later + 7 * 3600e3, fetcher: fakeFetch({ ...routes(), 'https://source.example.invalid/api/zones': pages([page(items.slice(0, 3), 1, 3), page(items.slice(3), 2, 2)]) }) });
+    assert.deepEqual(moved.countries.NO, { ok: false, error: 'antall sider endret seg (3 → 2)' });
+    assert.equal((await current(env.AIRSPACE_DB)).NO.gen, 1);
+    assert.equal((await api.zones(env.AIRSPACE_DB, { bbox: [15.5, 67.5, 16.5, 68.5] })).zones.length, 3);
+  }
+});

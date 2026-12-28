@@ -165,3 +165,59 @@ test('kanselleringer og meldinger uten ICAO-tekst vises ikke, og EST i C) gir an
   assert.equal(q.notams.find((x) => x.id === 'm4').estimated, true);
   assert.equal(q.notams.find((x) => x.id === 'm1').estimated, false);
 });
+
+test('et ugyldig svar på endringene flytter ikke markøren, og neste kall henter fra samme sted', async () => {
+  const env = await setup();
+  await sync(env, { now: NOW, fetcher: fetcher() });
+  const before = (await getKv(env.AIRSPACE_DB, 'notam_state')).value;
+  for (const bad of [new Response('<html>oi</html>', { status: 200 }), Response.json({ status: 'Success', data: {} })]) {
+    const f = async (url) => (new URL(url).pathname.endsWith('/auth/token') ? Response.json({ access_token: 't' }) : bad.clone());
+    const r = await sync(env, { now: NOW + 5 * 60e3, fetcher: f });
+    assert.deepEqual([r.ok, r.error], [false, 'endringene hadde ugyldig svar']);
+    const st = (await getKv(env.AIRSPACE_DB, 'notam_state')).value;
+    assert.deepEqual([st.deltaAt, st.syncAt], [before.deltaAt, before.syncAt]);
+  }
+  const g = fetcher();
+  await sync(env, { now: NOW + 10 * 60e3, fetcher: g });
+  const since = new URL(g.calls.find((u) => u.includes('lastUpdatedDate'))).searchParams.get('lastUpdatedDate');
+  assert.equal(since, iso(before.deltaAt - 60e3).replace('.000Z', 'Z'));
+});
+
+test('en avkortet fil ved full henting beholder hele forrige generasjon', async () => {
+  const env = await setup();
+  await sync(env, { now: NOW, fetcher: fetcher() });
+  const s = JSON.stringify(FILE);
+  const cut = s.slice(0, s.indexOf('"n2"') + 20);
+  const f = async (url) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/auth/token')) return Response.json({ access_token: 't' });
+    if (u.searchParams.get('classification')) return Response.json({ data: { url: 'https://files.example.invalid/il.gz' } });
+    return new Response(gzipSync(cut));
+  };
+  const r = await sync(env, { now: NOW + 24.5 * H, fetcher: f });
+  assert.deepEqual([r.ok, r.error], [false, 'fila er avkortet']);
+  const st = (await getKv(env.AIRSPACE_DB, 'notam_state')).value;
+  assert.deepEqual([st.gen, st.n], [1, 4]);
+  const { results } = await env.AIRSPACE_DB.prepare('SELECT gen, count(*) AS n FROM notams GROUP BY gen').all();
+  assert.deepEqual(results.map((x) => [x.gen, x.n]), [[1, 4]], 'ingen rester av den halve generasjonen');
+  await assert.rejects(scanArrayObjects(new Response('').body, () => {}), /avkortet/);
+});
+
+test('mye færre NOTAM enn sist tas først i bruk når neste fulle henting gir det samme', async () => {
+  const env = await setup();
+  const many = { type: 'FeatureCollection', features: Array.from({ length: 60 }, (_, i) => feat(`m${i}`, 'XXAA')) };
+  const few = { type: 'FeatureCollection', features: many.features.slice(0, 10) };
+  const file = (body) => async (url) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/auth/token')) return Response.json({ access_token: 't' });
+    if (u.searchParams.get('classification')) return Response.json({ data: { url: 'https://files.example.invalid/il.gz' } });
+    return new Response(gzipSync(JSON.stringify(body)));
+  };
+  assert.equal((await sync(env, { now: NOW, fetcher: file(many) })).n, 60);
+  const r = await sync(env, { now: NOW + 24.5 * H, fetcher: file(few) });
+  assert.deepEqual([r.ok, r.error], [false, 'bare 10 NOTAM (sist 60)']);
+  assert.equal((await getKv(env.AIRSPACE_DB, 'notam_state')).value.gen, 1);
+  const r2 = await sync(env, { now: NOW + 49 * H, fetcher: file(few) });
+  assert.deepEqual([r2.ok, r2.n], [true, 10]);
+  assert.equal((await getKv(env.AIRSPACE_DB, 'notam_state')).value.few, undefined);
+});
