@@ -58,7 +58,9 @@ test('report sender over bindingen og kaster aldri', async () => {
   const e = await env();
   assert.deepEqual(await report(e), { skipped: 'ingen binding' });
   let got;
-  assert.equal((await report({ ...e, STATUS: { report: async (s) => { got = s; } } })).ok, true);
+  assert.equal((await report({ ...e, STATUS: { report: async (s) => { got = s; return { ok: true }; } } })).ok, true);
+  assert.deepEqual(await report({ ...e, STATUS: { report: async () => ({ ok: false, error: 'kontrakt' }) } }), { ok: false, error: 'avvist: kontrakt' });
+  assert.deepEqual(await report({ ...e, STATUS: { report: async () => undefined } }), { ok: false, error: 'ingen kvittering' });
   assert.equal(got.schema, 'hofstadnet-status/1');
   assert.equal((await report({ ...e, STATUS: { report: async () => { throw new Error('nede'); } } })).ok, false);
 });

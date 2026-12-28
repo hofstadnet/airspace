@@ -79,7 +79,9 @@ export async function report(env, now = Date.now(), timeoutMs = 10000) {
   let timer;
   try {
     const snap = await snapshot(env, now);
-    await Promise.race([env.STATUS.report(snap), new Promise((_, no) => { timer = setTimeout(() => no(new Error('tidsavbrudd')), timeoutMs); })]);
+    const r = await Promise.race([env.STATUS.report(snap), new Promise((_, no) => { timer = setTimeout(() => no(new Error('tidsavbrudd')), timeoutMs); })]);
+    // Bare { ok: true } betyr at Status har godtatt og lagret rapporten. Avslag og tomt svar er feil.
+    if (r?.ok !== true) return { ok: false, error: r?.ok === false ? `avvist: ${String(r.error || 'ukjent').slice(0, 80)}` : 'ingen kvittering' };
     return { ok: true, state: snap.state };
   } catch (e) {
     return { ok: false, error: e?.message === 'tidsavbrudd' ? 'tidsavbrudd' : (e?.name || 'Error') };
