@@ -93,8 +93,9 @@ jobs:
           name: worker
           path: worker-bundle
 
-      # Databasen finnes, eller lages i Vest-Europa. Id-en er ikke hemmelig, men står ikke i repoet: den settes inn i
-      # wrangler.jsonc her.
+      # Databasen må finnes. Id-en er ikke hemmelig, men står ikke i repoet: den settes inn i wrangler.jsonc her.
+      # Publiseringstokenet kan bare lese D1 (tokens.json i hofstadnet/token-rotator), så første gang lages databasen
+      # fra PC-en (docs/oppsett.md).
       - name: Databasen
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
@@ -103,12 +104,8 @@ jobs:
           set -uo pipefail
           api() { printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" | curl -sf --max-time 20 -H @- "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/$1"; }
           find() { api "d1/database?name=hofstadnet-airspace" | jq -r '[.result[] | select(.name == "hofstadnet-airspace") | .uuid][0] // empty'; }
-          db=$(find) || { echo "::error::Fikk ikke lest databasene. Sjekk CLOUDFLARE_DEPLOY_TOKEN (D1 Edit)."; exit 1; }
-          if [ -z "$db" ]; then
-            npx wrangler d1 create hofstadnet-airspace --location weur > /dev/null
-            db=$(find) || db=""
-          fi
-          [[ "$db" =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::Fant ikke databasen hofstadnet-airspace etter at den skulle lages."; exit 1; }
+          db=$(find) || { echo "::error::Fikk ikke lest databasene. Sjekk CLOUDFLARE_DEPLOY_TOKEN (D1 Read)."; exit 1; }
+          [[ "$db" =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::Fant ikke databasen hofstadnet-airspace. Første gang lages den fra PC-en (docs/oppsett.md)."; exit 1; }
           node -e 'const f="wrangler.jsonc",fs=require("fs");const s=fs.readFileSync(f,"utf8");const t=s.replace("\"database_name\": \"hofstadnet-airspace\" }","\"database_name\": \"hofstadnet-airspace\", \"database_id\": \""+process.argv[1]+"\" }");if(t===s)process.exit(1);fs.writeFileSync(f,t)' "$db"
           echo "Databasen er klar."
 
