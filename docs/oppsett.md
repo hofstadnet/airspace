@@ -11,12 +11,13 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -TermsFile <sti til o
 ```
 
 Skriptet lager miljøet `production` (bare `main`), kopierer `CLOUDFLARE_ACCOUNT_ID` fra wx, lager tokenet
-`airspace-deploy` (Workers Scripts Edit og D1 Edit) fra et oppstartstoken du lager selv, og spør om nøkkelen til kilden
-(`SOURCE_KEY`). Det du skriver, vises ikke og lagres ikke på PC-en.
+`airspace-deploy` fra et oppstartstoken du lager selv, og spør om nøkkelen til kilden (`SOURCE_KEY`). Det du skriver,
+vises ikke og lagres ikke på PC-en. Deretter fornyes tokenet av fornyeren (hofstadnet/token-rotator) med rettighetene i
+`tokens.json` der: Individual Workers Editor bare for Workeren `hofstadnet-airspace`, og D1 Read.
 
 | Hemmelighet | Hvor | Hva |
 | --- | --- | --- |
-| `CLOUDFLARE_DEPLOY_TOKEN` | production | publiserer Workeren og lager databasen første gang |
+| `CLOUDFLARE_DEPLOY_TOKEN` | production | publiserer Workeren og finner databasen |
 | `SOURCE_KEY` | production | nøkkelen til kilden, legges i Workeren ved hver publisering |
 | `SOURCE_TERMS` | repo | ordlista over kildenavn for `npm run check` (uten tilgang til noe) |
 
@@ -24,7 +25,8 @@ Repovariabler: `CLOUDFLARE_ACCOUNT_ID`, og `DEPLOY_PAUSED=true` for å stoppe pu
 
 ## Oppsettet i D1
 
-Databasen `hofstadnet-airspace` lages av publiseringen. Oppsettet legges i `app_kv` (kolonnene `k`, `v` som JSON og
+Databasen `hofstadnet-airspace` lages én gang fra PC-en, før første publisering:
+`npx wrangler d1 create hofstadnet-airspace --location weur`. Publiseringen kan bare lese D1. Oppsettet legges i `app_kv` (kolonnene `k`, `v` som JSON og
 `at` i ms), for eksempel med `wrangler d1 execute hofstadnet-airspace --remote --command "…"`. Verdiene under er
 oppdiktet.
 
