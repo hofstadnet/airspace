@@ -125,7 +125,7 @@ export const units = (db, { country = 'NO' } = {}) => run(db, async (cur) => {
     const key = `${z.type} ${base}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const zone = { name: base, type: z.type, typeLabel: z.typeLabel, cls: z.cls ?? null, lo: z.lo, hi: z.hi, loGnd: !!z.loGnd, hiGnd: !!z.hiGnd, bb: z.bb };
+    const zone = { name: base, type: z.type, typeLabel: z.typeLabel, cls: z.cls ?? null, lo: z.lo, hi: z.hi, loGnd: !!z.loGnd, hiGnd: !!z.hiGnd, bb: z.bb, poly: z.poly };
     const u = unitFor(z, list);
     if (!u) { missing.push(zone); continue; }
     const k = `${u.icao} ${u.type}`;

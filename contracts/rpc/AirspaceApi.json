@@ -67,7 +67,7 @@
       "args": [
         "{ country?: ISO-landkode, standard NO }"
       ],
-      "returns": "{ ok, …common, country, units: [{ icao, name, type, phones, via, zones: [{ name, type, typeLabel, cls, lo, hi, loGnd, hiGnd, bb }] }], missing: [sone uten enhet, samme felt], sources, contactNotice }. Enheter uten sone hos kilden er med (zones tom)."
+      "returns": "{ ok, …common, country, units: [{ icao, name, type, phones, via, zones: [{ name, type, typeLabel, cls, lo, hi, loGnd, hiGnd, bb, poly }] }], missing: [sone uten enhet, samme felt], sources, contactNotice }. Enheter uten sone hos kilden er med (zones tom)."
     },
     "notams": {
       "args": [
