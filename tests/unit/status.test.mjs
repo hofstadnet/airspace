@@ -64,3 +64,36 @@ test('report sender over bindingen og kaster aldri', async () => {
   assert.equal(got.schema, 'hofstadnet-status/1');
   assert.equal((await report({ ...e, STATUS: { report: async () => { throw new Error('nede'); } } })).ok, false);
 });
+
+test('samlet tilstand: NOTAM som vises og AIP teller med (Codex F04)', async () => {
+  const { overall } = await import('../../src/status.js');
+  assert.equal(overall({ job: 'ok', zones: true }), 'ok');
+  assert.equal(overall({ job: 'late', zones: true }), 'degraded');
+  assert.equal(overall({ job: 'never', zones: false }), 'down');
+  assert.equal(overall({ job: 'ok', zones: true, notam: 'late', notamShown: true }), 'degraded');
+  assert.equal(overall({ job: 'ok', zones: true, notam: 'failed', notamShown: true }), 'degraded');
+  assert.equal(overall({ job: 'ok', zones: true, notam: 'never', notamShown: true }), 'degraded');
+  // Hentes, men vises ikke for sidene: teller ikke
+  assert.equal(overall({ job: 'ok', zones: true, notam: 'late', notamShown: false }), 'ok');
+  assert.equal(overall({ job: 'ok', zones: true, notam: 'ok', notamShown: true, aip: 'late' }), 'degraded');
+  assert.equal(overall({ job: 'ok', zones: true, notam: 'ok', notamShown: true, aip: 'ok' }), 'ok');
+});
+
+test('gammelt NOTAM gjør samlet tilstand degraded i rapporten', async () => {
+  const e = await env();
+  await refresh(e, { now: 1000, fetcher: ok });
+  await putKv(e.AIRSPACE_DB, 'notam', { sync: true, show: true });
+  await putKv(e.AIRSPACE_DB, 'notam_state', { syncAt: 1000, deltaAt: 1000, use: 'prod' });
+  await putKv(e.AIRSPACE_DB, 'notam_last', { ok: true, at: 1000 });
+  const fresh = await snapshot(e, 1000 + 10 * 60e3);
+  assert.equal(fresh.jobs.notam, 'ok');
+  assert.equal(fresh.state, 'ok');
+  const old = await snapshot(e, 1000 + 45 * 60e3);
+  assert.equal(old.jobs.airspace, 'ok');
+  assert.equal(old.jobs.notam, 'late');
+  assert.equal(old.state, 'degraded');
+  assert.equal(old.ok, false);
+  // Bare prøve (vises ikke): sonene avgjør
+  await putKv(e.AIRSPACE_DB, 'notam', { sync: true, show: false });
+  assert.equal((await snapshot(e, 1000 + 45 * 60e3)).state, 'ok');
+});

@@ -162,7 +162,8 @@ beholdes den forrige generasjonen; gir neste fulle henting omtrent like få, tas
   Utløpte kommer ikke med i endringene. Oppslaget tar bare med NOTAM som fortsatt gjelder ut fra sluttiden, og de
   fjernes ved neste fulle henting.
 - `app_kv` «notam_state» har generasjonen og tidene, «notam_last» siste kjøring. Statussiden får jobben `notam`
-  (sen etter 30 minutter).
+  (sen etter 30 minutter). Når NOTAM vises (`show`), gjør en sen, feilet eller aldri kjørt NOTAM-jobb hele tjenesten
+  `degraded` på statussiden, også om sonene er ferske.
 
 Oppslaget `notams({ bbox, locations, firs })` gir `available: false` med en grunn til `show` er `true` og `use` er
 `prod`. Da skal sidene si at NOTAM mangler, aldri at det ikke finnes noen. `updatedAt` og `stale` (over 30 minutter
