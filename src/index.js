@@ -70,6 +70,9 @@ export class AirspaceApi extends WorkerEntrypoint {
   zones(args) { return api.zones(this.env.AIRSPACE_DB, args); }
   at(args) { return api.at(this.env.AIRSPACE_DB, args); }
   info() { return api.info(this.env.AIRSPACE_DB); }
+  // Hvem man ringer: kontrollsonene og TIZ nær et punkt med tårnet eller AFIS-enheten, og hele lista per land
+  contacts(args) { return api.contacts(this.env.AIRSPACE_DB, args); }
+  units(args) { return api.units(this.env.AIRSPACE_DB, args); }
   // NOTAM for steder, regioner og et område. Gir available: false til NOTAM er hentet fra produksjon og slått på.
   async notams(args = {}) {
     try {

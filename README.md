@@ -24,6 +24,10 @@ kontrollkilden ─────────────────────�
 - **AIP:** den offisielle publikasjonen hentes ved hver ny utgave og går foran begge kildene. Omriss, høyder og klasse
   rettes der AIP har rene omriss, områder som mangler, legges til, og resten merkes «avviker fra AIP» (`aip` i D1,
   `src/aipfetch.js`, `src/aip.js`).
+- **Hvem man ringer:** tårnene og AFIS-enhetene med telefonnummer leses fra AIP ved hver utgave og kobles til
+  kontrollsonene og TIZ-ene de har ansvaret for (`src/contacts.js`, `app_kv` `contacts:XX`). `contacts` gir sonene nær
+  et punkt med enheten, og `units` hele lista per land. Finnes ingen enhet, er `unit` null, og sidene sier at nummeret
+  mangler.
 - **Kontrakten** for RPC-en: [contracts/rpc/AirspaceApi.json](contracts/rpc/AirspaceApi.json).
 - **Dekningen** står i hvert svar (`coverage`: full, partial, unknown eller none, og `truncated` og `old`). Sidene sier
   «ingen soner» bare ved `full`.

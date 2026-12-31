@@ -4,6 +4,7 @@ import { ensureSchema, getKv, current, zonesIn } from './store.js';
 import { zonesAt, ceilingAt, overlaps } from './zones.js';
 import { MAX_AGE, MORE_AGE } from './refresh.js';
 import { box, point, NOTICE, MAX_BOX } from './contract.js';
+import { contactsNear, unitFor, boxAround, CONTACT_TYPES } from './contacts.js';
 
 const s = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
 const url = (v) => { try { const u = new URL(v); return u.protocol === 'https:' ? u.toString() : null; } catch { return null; } };
@@ -79,4 +80,65 @@ export const info = (db) => run(db, async (cur) => {
   const [check, last, failed] = await Promise.all([getKv(db, 'check'), getKv(db, 'last'), getKv(db, 'failed')]);
   return { countries: cur, failed: failed?.value || {}, check: check?.value || {}, last: last?.value || null };
 });
+// ---------- Hvem man ringer (telefonlista fra AIP, src/contacts.js) ----------
+
+export const CONTACT_NOTICE = 'Numrene er fra AIP. Sjekk AIP, NOTAM og lokale avtaler før du flyr. Mangler et nummer, finnes det ikke i AIP-utgaven vi har lest.';
+const MAX_KM = 50;
+// Telefonlista per land: { edition, at, units, links } fra app_kv «contacts:XX», eller null
+async function contactsOf(db, countries) {
+  const out = {};
+  for (const c of countries) {
+    const r = await getKv(db, `contacts:${c}`);
+    if (r?.value) out[c] = { ...r.value, at: r.at };
+  }
+  return out;
+}
+const sourceOf = (lists) => Object.fromEntries(Object.entries(lists).map(([c, v]) => [c, { edition: v.edition, at: v.at, units: Object.keys(v.units || {}).length }]));
+
+// Kontrollsonene og TIZ nær et punkt, med enheten man ringer (eller null når nummeret mangler)
+export const contacts = (db, { lat, lon, km } = {}) => run(db, async (cur) => {
+  const p = point(lat, lon);
+  const r = Math.min(MAX_KM, Math.max(0, Number.isFinite(Number(km)) && km !== null && km !== '' ? Number(km) : 10));
+  const b = boxAround(p.lat, p.lon, r);
+  const near = (await zonesIn(db, b)).filter((z) => CONTACT_TYPES.has(z.type) && overlaps(z.bb, b));
+  const lists = await contactsOf(db, [...new Set(near.map((z) => z.country))]);
+  const found = [];
+  for (const z of near) { const c = contactsNear([z], lists[z.country], { ...p, km: r }); if (c.length) found.push({ ...c[0], country: z.country }); }
+  const seen = new Set();
+  const list = found.sort((a, b2) => a.km - b2.km).filter((c) => { const k = `${c.country} ${c.zone.type} ${c.zone.name.replace(/\s+\d+$/, '')}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  return { km: r, contacts: list, sources: sourceOf(lists), contactNotice: CONTACT_NOTICE, ...(await coverageFor(db, cur, b, near)) };
+});
+
+// Alle enhetene i et land med sonene de har ansvaret for, og sonene uten nummer (for siden med telefonlista)
+export const units = (db, { country = 'NO' } = {}) => run(db, async (cur) => {
+  const c = String(country || '').toUpperCase();
+  if (!/^[A-Z]{2}$/.test(c)) throw Object.assign(new Error('ugyldig land'), { contract: true });
+  const lists = await contactsOf(db, [c]);
+  const list = lists[c] || null;
+  const gen = cur[c]?.gen;
+  const rows = gen ? (await db.prepare(`SELECT data FROM zones WHERE country = ? AND gen = ? AND json_extract(data, '$.type') IN (${[...CONTACT_TYPES].map(() => '?').join(', ')})`).bind(c, gen, ...CONTACT_TYPES).all()).results || [] : [];
+  const byIcao = new Map(), missing = [], seen = new Set();
+  for (const r of rows) {
+    let z; try { z = JSON.parse(r.data); } catch { continue; }
+    if (!CONTACT_TYPES.has(z.type)) continue;
+    const base = z.name.replace(/\s+\d+$/, '');
+    const key = `${z.type} ${base}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const zone = { name: base, type: z.type, typeLabel: z.typeLabel, cls: z.cls ?? null, lo: z.lo, hi: z.hi, loGnd: !!z.loGnd, hiGnd: !!z.hiGnd, bb: z.bb, poly: z.poly };
+    const u = unitFor(z, list);
+    if (!u) { missing.push(zone); continue; }
+    const k = `${u.icao} ${u.type}`;
+    if (!byIcao.has(k)) byIcao.set(k, { icao: u.icao, name: u.name, type: u.type, phones: u.phones, via: u.via, zones: [] });
+    byIcao.get(k).zones.push(zone);
+  }
+  // Enheter uten sone hos kilden tas med, så lista er hel
+  for (const [icao, us] of Object.entries(list?.units || {})) for (const u of us) {
+    const k = `${icao} ${u.type}`;
+    if (!byIcao.has(k)) byIcao.set(k, { icao, name: u.name, type: u.type, phones: u.phones, via: 'aip', zones: [] });
+  }
+  const sort = (a, b2) => a.name.localeCompare(b2.name, 'nb');
+  return { country: c, units: [...byIcao.values()].sort(sort), missing: missing.sort(sort), sources: sourceOf(lists), contactNotice: CONTACT_NOTICE };
+});
+
 export { notams } from './notams.js';
