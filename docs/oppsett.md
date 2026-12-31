@@ -95,6 +95,9 @@ et rent omriss (bare rette linjer mellom hjørnene), og merkes ellers (`check.ab
 - `contacts_extra` (valgfri): numre som ikke står i AIP, for eksempel et nummer klubben har fått oppgitt:
   `{ "XX": { "XXAA": [{ "text": "+47 00 00 00 00", "label": "Oppgitt til klubben", "type": "TWR" }] } }`. De vises
   ved siden av AIP-numrene, merket med `label`, aldri i stedet. Numrene står bare i D1, ikke i repoet.
+  De går til alle som ser telefonlista i Flylogg og Været og til alle med token til `/v1/contacts` og `/v1/units`,
+  så bare numre som kan vises for alle, legges her (for eksempel numre som alt står på en åpen side), aldri
+  private mobilnumre.
 - Endres `pages` eller `menu`, hentes gjeldende utgave på nytt ved neste kjøring, uten å vente på neste utgave.
 - `type` gir typen til områdene med kode på siden (for eksempel `MTA` for øvingsområdene). `menu` legger til alle
   sidene i menyen som passer `match` (flyplassene).
