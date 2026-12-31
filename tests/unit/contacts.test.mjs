@@ -100,6 +100,12 @@ test('telefonlista lagres med utgaven, og nye sider i oppsettet hentes uten å v
   assert.deepEqual(t.zones.map((z) => z.name), ['Testby CTR']);
   assert.ok(u.units.some((x) => x.icao === 'XXAN' && !x.zones.length)); // enheter uten sone hos kilden er med
   assert.equal((await api.units(db, { country: 'nei' })).ok, false);
+  // Et nummer klubben har fått oppgitt, i tillegg til AIP-numrene (aldri i stedet), og ikke to ganger
+  await putKv(db, 'contacts_extra', { NO: { XXTA: [{ text: '+47 00 00 00 09', label: 'Oppgitt til klubben' }, { text: '+47 00 00 00 01', label: 'Samme' }, { text: 'tull' }] } });
+  const e = (await api.contacts(db, { lat: 68.1, lon: 16.1 })).contacts.find((x) => x.zone.type === 'CTR').unit;
+  assert.deepEqual(e.phones.map((p) => p.tel), ['+4700000001', '+4700000002']);
+  assert.deepEqual(e.extra, [{ text: '+47 00 00 00 09', tel: '+4700000009', label: 'Oppgitt til klubben' }]);
+  assert.equal((await api.units(db, {})).units.find((x) => x.icao === 'XXTA').extra[0].label, 'Oppgitt til klubben');
 });
 
 test('uten telefonliste sier svaret at nummeret mangler', async () => {

@@ -91,6 +91,9 @@ et rent omriss (bare rette linjer mellom hjørnene), og merkes ellers (`check.ab
   (`TUNIT`), numrene (`TTEL_CONTACT;TXT_PHONE`) og AFS-adressen, der de fire første bokstavene er stedet. På
   flyplassenes sider (`menu`) står enheten rett foran sonen den har ansvaret for, og stedet tas fra adressen til siden
   (`…-XXAA-en-GB.html`). Når utgaven er komplett, lagres telefonlista i `contacts:XX` (`src/contacts.js`).
+- `contacts_extra` (valgfri): numre som ikke står i AIP, for eksempel et nummer klubben har fått oppgitt:
+  `{ "XX": { "XXAA": [{ "text": "+47 00 00 00 00", "label": "Oppgitt til klubben", "type": "TWR" }] } }`. De vises
+  ved siden av AIP-numrene, merket med `label`, aldri i stedet. Numrene står bare i D1, ikke i repoet.
 - Endres `pages` eller `menu`, hentes gjeldende utgave på nytt ved neste kjøring, uten å vente på neste utgave.
 - `type` gir typen til områdene med kode på siden (for eksempel `MTA` for øvingsområdene). `menu` legger til alle
   sidene i menyen som passer `match` (flyplassene).
