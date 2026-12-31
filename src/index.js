@@ -4,6 +4,7 @@
 //   (src/status.js, binding STATUS).
 // - AIP: den offisielle publikasjonen hentes side for side og retter sonene (src/aipfetch.js, src/aip.js).
 // - NOTAM hvert 5. minutt (src/notams.js): endringer, og full henting én gang i døgnet. Vises bare fra produksjon.
+// - Sikkerhetskopi av D1 hver natt til R2 (src/backup.js, bøtta airspace-backup).
 // - AirspaceApi: RPC for Flylogg og Været over service binding (src/api.js, contracts/rpc/AirspaceApi.json).
 // - fetch: det samme over nettet med token (src/http.js), for sider utenfor kontoen. Workeren har ingen adresse før
 //   routes legges inn i wrangler.jsonc.
@@ -20,6 +21,7 @@ import { sync as notamSync } from './notams.js';
 import { box } from './contract.js';
 import * as api from './api.js';
 import { handle } from './http.js';
+import { runBackup } from './backup.js';
 
 const NOTAM_CRON = '*/5 * * * *'; // samme som i wrangler.jsonc
 
@@ -55,6 +57,11 @@ export default {
           const p = await probe(env, { now: event.scheduledTime });
           console.log(JSON.stringify({ msg: 'notam-måling', ok: p.ok, error: p.error || null, asks: (p.asks || []).map((a) => ({ ok: a.ok, n: a.n ?? null })) }));
         }
+        // Sikkerhetskopien (src/backup.js): én gang i døgnet, fra kl. 02 UTC. En feil her stopper ikke sammendraget.
+        try {
+          const b = await runBackup(env, event.scheduledTime);
+          if (!b.skipped) console.log(JSON.stringify({ msg: 'kopi', ok: true }));
+        } catch (e) { console.log(JSON.stringify({ msg: 'kopi', ok: false, error: e?.name || 'Error' })); }
         // Sammendraget til den felles statussiden (src/status.js)
         const s = await report(env, event.scheduledTime);
         if (!s.skipped && !s.ok) console.log(JSON.stringify({ msg: 'status', ok: false, error: s.error }));
