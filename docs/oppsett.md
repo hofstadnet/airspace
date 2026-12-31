@@ -145,7 +145,8 @@ Hentingen (`src/notams.js`, hvert 5. minutt når `sync` er `true`):
 - **Full henting** én gang i døgnet: hele klassen INTERNATIONAL som én fil, lest bit for bit. Bare NOTAM der stedet
   eller regionen begynner med et prefiks i `prefixes`, lagres, som en ny generasjon i tabellen `notams`. Den byttes inn
   først når fila er lest ferdig og JSON-en er lukket: en fil som slutter midt i (avkortet uten feil i overføringen),
-gir en feil, og resten av den nye generasjonen slettes. Gir fila under halvparten så mange NOTAM som sist (minst 50),
+gir en feil, og resten av den nye generasjonen slettes. Antallet er det som faktisk er lagret (unike id-er i
+generasjonen), ikke det som er lest: samme id flere ganger blir én rad, og kopiene står i «notam_state» (`dup`). Gir fila under halvparten så mange NOTAM som sist (minst 50),
 beholdes den forrige generasjonen; gir neste fulle henting omtrent like få, tas den i bruk. Full henting gjøres også når siste endringshenting er over 23 timer gammel, fordi
   kilden bare ser 24 timer tilbake, og når `use` er byttet. Endringene etter en full henting tas fra den nyeste
   endringen i fila, fordi fila kan være laget en stund før den hentes. Kilden tillater én full henting per døgn, også når den

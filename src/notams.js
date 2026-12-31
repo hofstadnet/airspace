@@ -199,7 +199,7 @@ export async function fullSync(env, cfg, token, { now = Date.now(), fetcher = fe
   const state = (await getKv(db, 'notam_state'))?.value || {};
   const gen = (state.gen || 0) + 1;
   await db.prepare('DELETE FROM notams WHERE gen = ?').bind(gen).run();
-  let seen = 0, kept = 0, bad = 0, batch = [], newest = 0;
+  let seen = 0, kept = 0, bad = 0, dup = 0, batch = [], newest = 0;
   const flush = async () => { if (batch.length) { await db.batch(batch); batch = []; } };
   try {
     await scanArrayObjects(await maybeGunzip(file), async (s) => {
@@ -217,6 +217,12 @@ export async function fullSync(env, cfg, token, { now = Date.now(), fetcher = fe
     await flush();
     if (!seen) throw new NotamError('fila hadde ingen NOTAM');
     if (tooBad(bad, seen)) throw new NotamError(`${bad} ugyldige NOTAM i fila`);
+    // Kontrollen gjelder det som faktisk er lagret: samme id flere ganger blir én rad (ON CONFLICT), så antallet lest
+    // fra fila kan være større enn generasjonen
+    const got = await db.prepare('SELECT COUNT(*) AS n FROM notams WHERE gen = ?').bind(gen).first();
+    dup = kept - (got?.n ?? 0);
+    kept = got?.n ?? 0;
+    if (!kept) throw new NotamError('ingen NOTAM ble lagret');
     // Mye færre NOTAM enn sist er trolig en feil hos kilden: den forrige generasjonen beholdes. Gir neste fulle henting
     // omtrent like få, er nedgangen ekte og tas i bruk, så tjenesten ikke blir stående fast.
     if (state.use === cfg.use && state.n >= 50 && kept < state.n * MIN_SHARE && !(state.few && kept >= state.few.kept * 0.8)) {
@@ -231,10 +237,10 @@ export async function fullSync(env, cfg, token, { now = Date.now(), fetcher = fe
   // Fila kan være laget en stund før den hentes: endringene tas fra den nyeste endringen i fila, ikke fra nå
   const from = newest && newest < now ? Math.max(newest, now - 23 * 3600e3) : now;
   const { few: _few, ...rest } = state;
-  const next = { ...rest, gen, fullAt: now, deltaAt: from, syncAt: now, fileAt: newest || null, n: kept, seen, bad, use: cfg.use };
+  const next = { ...rest, gen, fullAt: now, deltaAt: from, syncAt: now, fileAt: newest || null, n: kept, seen, bad, dup, use: cfg.use };
   await putKv(db, 'notam_state', next, now);
   await db.prepare('DELETE FROM notams WHERE gen <> ?').bind(gen).run();
-  return { kind: 'full', n: kept, seen };
+  return { kind: 'full', n: kept, seen, dup };
 }
 
 /** Endringer siden forrige henting, med overlapp. */

@@ -12,7 +12,7 @@ const iso = (t) => new Date(t).toISOString();
 const feat = (id, loc, extra = {}, fir = loc.slice(0, 2) + 'AA') => ({ type: 'Feature', properties: { coreNOTAMData: { notam: { id, number: '01/001', affectedFir: fir, icaoLocation: loc, effectiveStart: iso(NOW - H), effectiveEnd: iso(NOW + 24 * H), lastUpdated: iso(NOW - H), text: 'OPPDIKTET {} "[x]"', ...extra }, notamTranslation: [{ type: 'ICAO', formattedText: 'A) ' + loc }] } }, geometry: { type: 'GeometryCollection', geometries: [{ type: 'Point', coordinates: [10, 60] }] } });
 const FILE = { type: 'FeatureCollection', features: [feat('n1', 'XXAA'), feat('n2', 'XXBB'), feat('n3', 'YYCC'), feat('n4', 'XXDD', { effectiveEnd: iso(NOW - 2 * H) }), feat('n7', 'XXAA', { text: 'CHECKLIST\nYEAR=2026 0001', selectionCode: 'QKKKK' })] };
 
-function fetcher({ gz = true, delta = [], rel = false } = {}) {
+function fetcher({ gz = true, delta = [], rel = false, file = FILE } = {}) {
   const calls = [];
   const f = async (url, init = {}) => {
     calls.push(url);
@@ -23,7 +23,7 @@ function fetcher({ gz = true, delta = [], rel = false } = {}) {
       return Response.json({ status: 'Success', data: { url: rel === 'root' ? '/api/v1/content/abc' : rel ? '/v1/content/abc' : 'https://files.example.invalid/il.gz' } });
     }
     if (u.pathname === '/api/v1/content/abc') { assert.equal(init.headers.Authorization, 'Bearer t'); return new Response(gzipSync(JSON.stringify(FILE))); }
-    if (u.host === 'files.example.invalid') return new Response(gz ? gzipSync(JSON.stringify(FILE)) : JSON.stringify(FILE));
+    if (u.host === 'files.example.invalid') return new Response(gz ? gzipSync(JSON.stringify(file)) : JSON.stringify(file));
     if (u.searchParams.get('lastUpdatedDate')) return Response.json({ status: 'Success', data: { geojson: delta } });
     return new Response('nei', { status: 404 });
   };
@@ -124,6 +124,22 @@ test('en full henting som feiler, prøves ikke igjen før det har gått et døgn
   assert.deepEqual([r.ok, r.error, calls], [false, 'venter på neste fulle henting', 1]);
   const ok = await sync(env, { now: NOW + 24.2 * H, fetcher: fetcher({ rel: true }) });
   assert.deepEqual([ok.ok, ok.kind], [true, 'full']);
+});
+
+// Codex F06: 100 kopier av samme id ble telt som 100 NOTAM, men lagret som én rad, og kunne erstatte en full generasjon
+test('kontrollen av antallet gjelder unike lagrede NOTAM, ikke kopier i fila', async () => {
+  const env = await setup();
+  const many = { type: 'FeatureCollection', features: Array.from({ length: 100 }, (_, i) => feat(`u${i}`, 'XXAA')) };
+  const first = await sync(env, { now: NOW, fetcher: fetcher({ file: many }) });
+  assert.deepEqual([first.ok, first.n, first.dup], [true, 100, 0]);
+  const copies = { type: 'FeatureCollection', features: Array.from({ length: 100 }, () => feat('u1', 'XXAA')) };
+  const r = await sync(env, { now: NOW + 24.5 * H, fetcher: fetcher({ file: copies }) });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /bare 1 NOTAM \(sist 100\)/);
+  const st = (await getKv(env.AIRSPACE_DB, 'notam_state')).value;
+  assert.deepEqual([st.gen, st.n], [1, 100], 'den forrige generasjonen gjelder fortsatt');
+  const { results } = await env.AIRSPACE_DB.prepare('SELECT COUNT(*) AS n FROM notams WHERE gen = 1').all();
+  assert.equal(results[0].n, 100);
 });
 
 test('qCircle leser sentrum og radius fra Q-linjen, og hopper over hele regionen', async () => {
