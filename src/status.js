@@ -20,14 +20,15 @@ export async function snapshot(env, now = Date.now()) {
   // Jobben: aldri kjørt, gammel (et av de viktigste landene er for gammelt), feilet (siste kjøring), ellers ok
   const job = !cfg || !ran ? 'never' : freshMain < main.length ? 'late' : ran.ok === false ? 'failed' : 'ok';
   const zones = Object.values(cur).some((v) => v?.n > 0);
-  const state = job === 'ok' ? 'ok' : !zones ? 'down' : 'degraded';
   const aip = await aipStatus(db, now).catch(() => null);
+  const notam = nraw?.value?.sync ? notamJob(nstate?.value, nlast?.value, now) : null;
+  const state = overall({ job, zones, notam, notamShown: !!nraw?.value?.show, aip: aip?.job ?? null });
   let rows = null;
   try { rows = (await db.prepare('SELECT count(*) AS n FROM zones').first())?.n ?? null; } catch { rows = null; }
   return {
     schema: 'hofstadnet-status/1', service: 'airspace', version: null, at: new Date(now).toISOString(),
     ok: state === 'ok', state,
-    jobs: { airspace: job, ...(nraw?.value?.sync ? { notam: notamJob(nstate?.value, nlast?.value, now) } : {}), ...(aip ? { aip: aip.job } : {}) },
+    jobs: { airspace: job, ...(notam ? { notam } : {}), ...(aip ? { aip: aip.job } : {}) },
     sources: { total: main.length + more.length, fresh: freshMain + freshMore },
     // Kallene måles ikke ennå: null betyr «ikke målt», ikke null kall
     api_24h: { requests: null, errors: null, slow: null, avg_ms: null },
@@ -38,6 +39,19 @@ export async function snapshot(env, now = Date.now()) {
     // Detaljene per jobb (valgfritt felt i hofstadnet-status/1): når den sist gikk og lyktes, neste kjøring og antall
     detail: { jobs: [jobDetail(job, ran, cur, now), ...(nraw?.value?.sync ? [notamDetail(nstate?.value, nlast?.value, now)] : []), ...(aip ? [aip.detail] : [])] },
   };
+}
+
+/**
+ * Den samlede tilstanden. Kritiske deler når de er slått på: sonene alltid, NOTAM når de vises for sidene (show) og
+ * hentes (sync), og AIP-kontrollen når den er satt opp. Alle friske gir ok. En kritisk del som er gammel, feiler eller
+ * aldri har gått, gir degraded. Uten soner i det hele tatt er tjenesten down. NOTAM som hentes uten å vises (prøve),
+ * teller ikke: sidene får dem ikke.
+ */
+export function overall({ job, zones, notam = null, notamShown = false, aip = null }) {
+  if (job !== 'ok') return zones ? 'degraded' : 'down';
+  if (notam && notamShown && notam !== 'ok') return 'degraded';
+  if (aip && aip !== 'ok') return 'degraded';
+  return 'ok';
 }
 
 // Neste kjøring: hver time kl. :40 (wrangler.jsonc)
