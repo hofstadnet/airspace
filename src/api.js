@@ -4,7 +4,7 @@ import { ensureSchema, getKv, current, zonesIn } from './store.js';
 import { zonesAt, ceilingAt, overlaps } from './zones.js';
 import { MAX_AGE, MORE_AGE } from './refresh.js';
 import { box, point, NOTICE, MAX_BOX } from './contract.js';
-import { contactsNear, unitFor, boxAround, CONTACT_TYPES } from './contacts.js';
+import { contactsNear, unitFor, boxAround, CONTACT_TYPES, phone } from './contacts.js';
 
 const s = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
 const url = (v) => { try { const u = new URL(v); return u.protocol === 'https:' ? u.toString() : null; } catch { return null; } };
@@ -85,11 +85,27 @@ export const info = (db) => run(db, async (cur) => {
 export const CONTACT_NOTICE = 'Numrene er fra AIP. Sjekk AIP, NOTAM og lokale avtaler før du flyr. Mangler et nummer, finnes det ikke i AIP-utgaven vi har lest.';
 const MAX_KM = 50;
 // Telefonlista per land: { edition, at, units, links } fra app_kv «contacts:XX», eller null
+// Numre som ikke står i AIP (for eksempel et nummer klubben har fått oppgitt), fra app_kv «contacts_extra»:
+// { NO: { ENEV: [{ text, label, type? }] } }. De vises ved siden av AIP-numrene, merket med label, og aldri i stedet.
+async function extraOf(db) {
+  const v = (await getKv(db, 'contacts_extra'))?.value;
+  return v && typeof v === 'object' ? v : {};
+}
+const extraPhones = (list, type) => (Array.isArray(list) ? list : []).filter((x) => !x?.type || x.type === type)
+  .map((x) => { const p = phone(x?.text); return p ? { ...p, label: s(x.label, 40) || 'Annet nummer' } : null; }).filter(Boolean).slice(0, 4);
 async function contactsOf(db, countries) {
-  const out = {};
+  const out = {}, extra = await extraOf(db);
   for (const c of countries) {
     const r = await getKv(db, `contacts:${c}`);
-    if (r?.value) out[c] = { ...r.value, at: r.at };
+    if (!r?.value) continue;
+    const units = {};
+    for (const [icao, list] of Object.entries(r.value.units || {})) {
+      units[icao] = list.map((u) => {
+        const ex = extraPhones(extra[c]?.[icao], u.type).filter((p) => !u.phones.some((x) => x.tel === p.tel));
+        return ex.length ? { ...u, extra: ex } : u;
+      });
+    }
+    out[c] = { ...r.value, units, at: r.at };
   }
   return out;
 }
@@ -129,13 +145,13 @@ export const units = (db, { country = 'NO' } = {}) => run(db, async (cur) => {
     const u = unitFor(z, list);
     if (!u) { missing.push(zone); continue; }
     const k = `${u.icao} ${u.type}`;
-    if (!byIcao.has(k)) byIcao.set(k, { icao: u.icao, name: u.name, type: u.type, phones: u.phones, via: u.via, zones: [] });
+    if (!byIcao.has(k)) byIcao.set(k, { icao: u.icao, name: u.name, type: u.type, phones: u.phones, ...(u.extra ? { extra: u.extra } : {}), via: u.via, zones: [] });
     byIcao.get(k).zones.push(zone);
   }
   // Enheter uten sone hos kilden tas med, så lista er hel
   for (const [icao, us] of Object.entries(list?.units || {})) for (const u of us) {
     const k = `${icao} ${u.type}`;
-    if (!byIcao.has(k)) byIcao.set(k, { icao, name: u.name, type: u.type, phones: u.phones, via: 'aip', zones: [] });
+    if (!byIcao.has(k)) byIcao.set(k, { icao, name: u.name, type: u.type, phones: u.phones, ...(u.extra ? { extra: u.extra } : {}), via: 'aip', zones: [] });
   }
   const sort = (a, b2) => a.name.localeCompare(b2.name, 'nb');
   return { country: c, units: [...byIcao.values()].sort(sort), missing: missing.sort(sort), sources: sourceOf(lists), contactNotice: CONTACT_NOTICE };
