@@ -174,3 +174,27 @@ gammelt) skal alltid vises.
 - `info()` over RPC-en (eller `/v1/info`) viser når hvert land sist ble hentet, land som feilet (`failed`), siste kjøring og sammendraget fra
   kontrollen: hvor mange soner som ble sammenlignet, hvilke som er uenige, og soner som bare finnes i kontrollkilden.
 - Et land med under halvparten så mange soner som sist lagres ikke. Det gamle gjelder til neste vellykkede henting.
+
+## Gjenoppretting
+
+Kopien ligger i R2 i `airspace-backup/backup/<dag>/` (og kryptert utenfor Cloudflare, se `docs/restore-drill.md` i
+hofstadnet/operations). Hver dag har `manifest.json` med skjemaet, antall rader og SHA-256 for hver del. `app_kv` og
+`notams` er med hver dag, `zones` bare i kopien én gang i uka (`tables` i manifestet sier hva som er med).
+
+1. Hent mappa for dagen (for eksempel med `wrangler r2 object get` eller fra `restore-drill.mjs --behold` i operations).
+2. Lag SQL-en. Skriptet kontrollerer hver del mot manifestet og stopper ved avvik:
+
+   ```powershell
+   cd D:\git\hofstadnet\airspace
+   node scripts\restore.mjs D:\gjenoppretting\airspace\backup\2027-01-04 D:\gjenoppretting\airspace.sql
+   ```
+
+   `--uten zones` tar bare oppsettet og NOTAM; sonene hentes da på nytt fra kilden de neste timene.
+3. Prøv alltid på en testdatabase først (`npx.cmd wrangler d1 create restore-drill-airspace`, så
+   `npx.cmd wrangler d1 execute restore-drill-airspace --remote --file …`), sammenlign antall rader, og slett den.
+4. Mot driften: `npx.cmd wrangler d1 execute hofstadnet-airspace --remote --file …`. SQL-en tømmer tabellene som er
+   med i kopien først. For feil som nettopp har skjedd, er tidsreisen i D1 bedre (`wrangler d1 time-travel restore`,
+   30 dager tilbake, på minuttet).
+
+Bøtta lages av `scripts/backup-buckets.mjs` i hofstadnet/operations, som også gir lesetokenet for kopien utenfor
+Cloudflare tilgang til den. Den må finnes før første publisering med sikkerhetskopien.
