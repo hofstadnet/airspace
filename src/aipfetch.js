@@ -11,6 +11,7 @@
 // per side i «aip:XX:<n>».
 
 import { parseSd, parseRows } from './aip.js';
+import { parseUnits, icaoOfPage, buildContacts } from './contacts.js';
 import { getKv, putKv } from './store.js';
 
 export const CHECK_EVERY = 6 * 3600 * 1000; // så ofte indekssiden sjekkes for ny utgave
@@ -49,7 +50,11 @@ async function get(fetcher, url) {
 
 /** Områdene på én side, med typen fra oppsettet. */
 export function parsePage(html, page) {
+  if (page.format === 'units') return parseUnits(html);
   const areas = page.format === 'rows' ? parseRows(html, page.desig) : parseSd(html);
+  // Flyplassens side: stedet fra adressen, så sonene kan kobles til enheten (src/contacts.js)
+  const icao = page.url && /-AD-2/.test(page.url) ? icaoOfPage(page.url) : null;
+  if (icao) for (const a of areas) if (a.kind === 'name' && a.unit) a.icao = icao;
   if (page.type) for (const a of areas) if (a.kind === 'code') a.type = page.type;
   return areas;
 }
@@ -64,14 +69,16 @@ export async function aipStep(env, { now = Date.now(), fetcher = fetch } = {}) {
   for (const [c, cc] of Object.entries(cfg.countries)) {
     const key = `aip:${c}`;
     const st = (await getKv(db, key))?.value || {};
+    // Endres sidene i oppsettet, hentes utgaven på nytt (ellers ville nye sider vente til neste AIRAC-syklus)
+    const sig = JSON.stringify([cc.pages, cc.menu || null]);
     try {
-      if (!st.checkedAt || now - st.checkedAt >= CHECK_EVERY) {
+      if (!st.checkedAt || now - st.checkedAt >= CHECK_EVERY || (st.edition && !st.next && st.sig !== sig)) {
         if (budget <= 0) continue;
         budget--;
         const idx = await get(fetcher, cc.index);
         const ed = findEdition(idx.html, idx.url, cc.current);
         st.checkedAt = now; st.okAt = now;
-        if (ed.edition !== st.edition) {
+        if (ed.edition !== st.edition || st.sig !== sig) {
           let pages = cc.pages.map((p) => ({ ...p, url: abs(p.path, ed.base) }));
           if (cc.menu) {
             if (budget <= 0) { await putKv(db, key, st, now); continue; }
@@ -81,7 +88,7 @@ export async function aipStep(env, { now = Date.now(), fetcher = fetch } = {}) {
             pages = pages.concat(menuLinks(menu.html, menu.url, cc.menu.match).map((url) => ({ format: cc.menu.format || 'sd', url })));
           }
           // Ny utgave: alt hentes på nytt. Den forrige brukes til den nye er komplett.
-          Object.assign(st, { next: ed.edition, base: ed.base, pending: pages, pages: 0, error: null });
+          Object.assign(st, { next: ed.edition, base: ed.base, pending: pages, pages: 0, error: null, sig });
           await db.prepare('DELETE FROM app_kv WHERE k LIKE ?').bind(`aip-next:${c}:%`).run();
         }
       }
@@ -98,6 +105,9 @@ export async function aipStep(env, { now = Date.now(), fetcher = fetch } = {}) {
         await db.prepare('DELETE FROM app_kv WHERE k LIKE ?').bind(`aip:${c}:%`).run();
         await db.prepare("UPDATE app_kv SET k = 'aip:' || substr(k, 10) WHERE k LIKE ?").bind(`aip-next:${c}:%`).run();
         st.edition = st.next; st.complete = now; delete st.next;
+        // Telefonlista for utgaven (enhetene og hvilke soner de har), lagret for seg så oppslagene er små
+        const ar = await aipAreas(db, c, now, st);
+        await putKv(db, `contacts:${c}`, buildContacts(ar?.areas, st.edition), now);
       }
       st.at = now; st.error = null;
       out[c] = { ok: true, edition: st.edition || null, next: st.next || null, fetched: n, left: st.pending?.length || 0 };
@@ -114,8 +124,8 @@ export async function aipStep(env, { now = Date.now(), fetcher = fetch } = {}) {
 }
 
 /** Områdene i gjeldende utgave for et land, eller null når ingen utgave er komplett. stale: utgaven er for gammel. */
-export async function aipAreas(db, c, now = Date.now()) {
-  const st = (await getKv(db, `aip:${c}`))?.value;
+export async function aipAreas(db, c, now = Date.now(), state = null) {
+  const st = state || (await getKv(db, `aip:${c}`))?.value;
   if (!st?.edition) return null;
   // Utgaven er ikke bekreftet på lenge: den brukes ikke, så gamle data ikke vises som gjeldende
   if (now - (st.okAt || st.complete || 0) > AIP_STALE) return { edition: st.edition, stale: true, areas: [] };

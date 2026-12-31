@@ -78,7 +78,8 @@ et rent omriss (bare rette linjer mellom hjørnene), og merkes ellers (`check.ab
     "codes": ["XXD", "XXR", "XXP", "XXT"],
     "pages": [{ "path": "eAIP/XX-ENR-5.1-en.html", "format": "sd" },
               { "path": "eAIP/XX-ENR-5.2-en.html", "format": "sd", "type": "MTA" },
-              { "path": "eAIP/XX-ENR-5.1-en.html", "format": "rows", "desig": "XX[RDP]\\s?\\d+[A-Z]?" }],
+              { "path": "eAIP/XX-ENR-5.1-en.html", "format": "rows", "desig": "XX[RDP]\\s?\\d+[A-Z]?" },
+              { "path": "eAIP/XX-GEN-3.3-en.html", "format": "units" }],
     "menu": { "path": "eAIP/XX-menu-en.html", "match": "XX-AD-2\\.[A-Z]{4}", "format": "sd" } } } }
 ```
 
@@ -86,6 +87,11 @@ et rent omriss (bare rette linjer mellom hjørnene), og merkes ellers (`check.ab
   og `path` er relativt til mappen den ligger i. Indeksen sjekkes hver 6. time.
 - `format: sd`: verdiene står i `<span class="SD">` med feltnavnet i `sdParams` (hjørner, høyder, klasse). `format:
   rows`: tabellrader som starter med betegnelsen (`desig`), med hjørnene i teksten og uten høyder.
+- `format: units`: tabellen over enhetene (tårn, AFIS) med telefon. Hver rad har navnet og typen til enheten
+  (`TUNIT`), numrene (`TTEL_CONTACT;TXT_PHONE`) og AFS-adressen, der de fire første bokstavene er stedet. På
+  flyplassenes sider (`menu`) står enheten rett foran sonen den har ansvaret for, og stedet tas fra adressen til siden
+  (`…-XXAA-en-GB.html`). Når utgaven er komplett, lagres telefonlista i `contacts:XX` (`src/contacts.js`).
+- Endres `pages` eller `menu`, hentes gjeldende utgave på nytt ved neste kjøring, uten å vente på neste utgave.
 - `type` gir typen til områdene med kode på siden (for eksempel `MTA` for øvingsområdene). `menu` legger til alle
   sidene i menyen som passer `match` (flyplassene).
 - `codes`: betegnelsene AIP dekker fullt ut. En sone med en slik betegnelse som ikke står i AIP, merkes `mangler`

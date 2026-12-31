@@ -56,7 +56,7 @@ export function sdLimit(val, uom, code) {
 export function parseSd(html) {
   const re = /<span class="SD"[^>]*?(?:\/>|>([\s\S]*?)<\/span>)<span class="sdParams"[^>]*>([^<]*)<\/span>/g;
   const out = [];
-  let area = null, part = null, lat = null, vol = {};
+  let area = null, part = null, lat = null, vol = {}, unit = null;
   const close = () => {
     if (part && Object.keys(vol).length) {
       part.lower = sdLimit(vol.VAL_DIST_VER_LOWER, vol.UOM_DIST_VER_LOWER, vol.CODE_DIST_VER_LOWER);
@@ -68,10 +68,14 @@ export function parseSd(html) {
   for (const m of html.matchAll(re)) {
     const val = unesc(m[1] || '').replace(/[A-Z_]+;[A-Z_0-9]+;\d+/g, '').trim();
     const [tab, field] = m[2].split(';');
+    // Enheten som står foran en sone på flyplassens side (AD 2.17), for telefonlista (src/contacts.js)
+    if (tab === 'TUNIT' && field === 'CUSTOM_ATT24') { unit = val.slice(0, 60) || null; continue; }
     if (tab === 'TAIRSPACE' && (field === 'CODE_ID' || field === 'CUSTOM_ATT24')) {
       if (field === 'CUSTOM_ATT24' && area?.kind === 'code' && !area.name) { area.name = val; continue; }
       close();
       area = field === 'CODE_ID' ? { code: val, name: '', kind: 'code', parts: [] } : { code: null, name: val, kind: 'name', parts: [] };
+      if (area.kind === 'name' && unit) area.unit = unit;
+      unit = null;
       part = null;
       out.push(area);
       continue;
@@ -207,6 +211,7 @@ export function applyAip(zones, areas, { country, edition, codes = [] } = {}) {
   const flag = (z, other, km) => { z.check = { about: 'aip', other, was: km == null ? null : round1(km) }; sum.flagged.push(`${z.name}: ${other}${km == null ? '' : ` ${round1(km)} km`}`); };
 
   for (const a of areas) {
+    if (a.kind === 'unit') continue; // enhetene (telefonlista), ikke luftrom
     if (a.kind === 'code') {
       const d = desig(a.code);
       if (!d) continue;

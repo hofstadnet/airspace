@@ -39,6 +39,8 @@ export async function handle(req, env) {
   let r;
   if (url.pathname === '/v1/zones') r = await api.zones(env.AIRSPACE_DB, { bbox: q.get('bbox'), maxLo: q.get('maxLo') });
   else if (url.pathname === '/v1/at') r = await api.at(env.AIRSPACE_DB, { lat: q.get('lat'), lon: q.get('lon') });
+  else if (url.pathname === '/v1/contacts') r = await api.contacts(env.AIRSPACE_DB, { lat: q.get('lat'), lon: q.get('lon'), km: q.get('km') });
+  else if (url.pathname === '/v1/units') r = await api.units(env.AIRSPACE_DB, { country: q.get('country') || 'NO' });
   else if (url.pathname === '/v1/info') r = await api.info(env.AIRSPACE_DB);
   else return json({ ok: false, error: 'Ikke funnet' }, 404);
   console.log(JSON.stringify({ msg: 'http', path: url.pathname, ok: r.ok }));
