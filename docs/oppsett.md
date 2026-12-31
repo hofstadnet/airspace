@@ -10,10 +10,11 @@ gh auth login
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -TermsFile <sti til ordlista over kildenavn>
 ```
 
-Skriptet lager miljøet `production` (bare `main`), kopierer `CLOUDFLARE_ACCOUNT_ID` fra wx, lager tokenet
-`airspace-deploy` fra et oppstartstoken du lager selv, og spør om nøkkelen til kilden (`SOURCE_KEY`). Det du skriver,
-vises ikke og lagres ikke på PC-en. Deretter fornyes tokenet av fornyeren (hofstadnet/token-rotator) med rettighetene i
-`tokens.json` der: Individual Workers Editor bare for Workeren `hofstadnet-airspace`, og D1 Read.
+Skriptet lager miljøet `production` (bare `main`), kopierer `CLOUDFLARE_ACCOUNT_ID` fra wx og spør om nøkkelen til
+kilden (`SOURCE_KEY`). Det du skriver, vises ikke og lagres ikke på PC-en. Tokenet `airspace-deploy` lager og fornyer
+fornyeren (hofstadnet/token-rotator) med rettighetene i `tokens.json` der, som er den eneste lista: Individual Workers
+Editor bare for Workeren `hofstadnet-airspace`, og D1 Read. Mangler det, lager fornyeren det neste natt, eller det lages
+for hånd fra samme liste med `scripts/tokens.mjs` der (se `docs/drift.md` i token-rotator).
 
 | Hemmelighet | Hvor | Hva |
 | --- | --- | --- |

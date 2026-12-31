@@ -8,12 +8,12 @@
   Det skriptet gjør:
     1. Lager miljøet production, som bare main kan bruke.
     2. Kopierer repovariabelen CLOUDFLARE_ACCOUNT_ID fra hofstadnet/wx.
-    3. Lager tokenet airspace-deploy i Cloudflare (Workers Scripts Edit og D1 Edit for kontoen) og legger det i
-       CLOUDFLARE_DEPLOY_TOKEN. Du lager bare et oppstartstoken, som ikke lagres.
+    3. Lager ikke tokenet airspace-deploy: fornyeren (hofstadnet/token-rotator) lager det fra tokens.json der, som er
+       den eneste lista over rettighetene. Mangler det, sier skriptet hvordan det lages for hånd.
     4. Spør om nøkkelen til kilden (SOURCE_KEY). Det du skriver, vises ikke og lagres ikke på PC-en.
     5. Legger ordlista over kildenavn i repohemmeligheten SOURCE_TERMS når -TermsFile er gitt.
     6. Tilbyr å starte publiseringen.
-  Ingen verdier står i repoet. Med -Replace lages token og nøkkel på nytt.
+  Ingen verdier står i repoet. Med -Replace spør skriptet om nøkkelen på nytt.
 #>
 param(
   [string]$Repo = '',
@@ -73,47 +73,15 @@ $account = "$account".Trim()
 $have = @(gh secret list --repo $Repo --env production --json name --jq '.[].name' 2>$null)
 if ($LASTEXITCODE -ne 0) { throw 'Fikk ikke lest hemmelighetene i production.' }
 
-# 3. Tokenet for publiseringen
-if ($Replace -or $have -notcontains 'CLOUDFLARE_DEPLOY_TOKEN') {
+# 3. Tokenet for publiseringen lages ikke her. Fornyeren (hofstadnet/token-rotator) lager og fornyer det fra tokens.json
+#    der, som er den eneste lista over rettighetene. Mangler det, lager fornyeren det neste natt, eller det lages nå
+#    for hånd fra samme liste med scripts/tokens.mjs der.
+if ($have -notcontains 'CLOUDFLARE_DEPLOY_TOKEN') {
   Write-Host ''
-  Write-Host 'Lag oppstartstokenet i Cloudflare: Manage Account → Account API Tokens → Create Token → Custom token.'
-  Write-Host 'Navn airspace-bootstrap, utløp 1 dag, med Account: Account API Tokens Edit. Det brukes bare her og lagres ikke.'
-  $boot = Read-Secret 'Oppstartstokenet'
-  if (-not $boot) { throw 'Oppstartstokenet kan ikke være tomt.' }
-  $api = 'https://api.cloudflare.com/client/v4'
-  $h = @{ Authorization = "Bearer $boot" }
-  # Hvert steg sier hva som feilet, så det er lett å se om det er oppstartstokenet eller det nye tokenet
-  $step = 'sjekke oppstartstokenet (er det et kontotoken med Account API Tokens Edit, for riktig konto?)'
-  try {
-    $null = Invoke-RestMethod -Uri "$api/accounts/$account/tokens/verify" -Headers $h
-    $step = 'lese rettighetene'
-    $groups = @((Invoke-RestMethod -Uri "$api/accounts/$account/tokens/permission_groups" -Headers $h).result)
-    $pick = { param($n) $g = @($groups | Where-Object { $_.name -eq $n -and @($_.scopes) -contains 'com.cloudflare.api.account' }); if (-not $g) { throw "Fant ikke rettigheten $n." }; @{ id = $g[0].id } }
-    $body = @{
-      name = 'airspace-deploy'
-      expires_on = (Get-Date).ToUniversalTime().AddDays(180).ToString('yyyy-MM-ddTHH:mm:ssZ')
-      policies = @(@{ effect = 'allow'; resources = @{ "com.cloudflare.api.account.$account" = '*' }; permission_groups = @((& $pick 'Workers Scripts Write'), (& $pick 'D1 Write')) })
-    }
-    $step = 'finne gamle airspace-deploy'
-    $old = @((Invoke-RestMethod -Uri "$api/accounts/$account/tokens?per_page=50" -Headers $h).result | Where-Object { $_.name -eq 'airspace-deploy' })
-    $step = 'lage airspace-deploy'
-    $made = (Invoke-RestMethod -Method POST -Uri "$api/accounts/$account/tokens" -Headers $h -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 8 -Compress)))).result
-    # Et nytt token kan bruke litt tid før det virker overalt i Cloudflare: prøv i opptil ett minutt
-    $step = 'prøve det nye tokenet'
-    for ($i = 1; ; $i++) {
-      Start-Sleep -Seconds 5
-      try { $null = Invoke-RestMethod -Uri "$api/accounts/$account/d1/database" -Headers @{ Authorization = "Bearer $($made.value)" }; break }
-      catch { if ($i -ge 12) { throw } }
-    }
-    Set-EnvSecret 'CLOUDFLARE_DEPLOY_TOKEN' $made.value
-    $step = 'slette gamle airspace-deploy'
-    foreach ($o in $old) { if ($o.id -ne $made.id) { $null = Invoke-RestMethod -Method DELETE -Uri "$api/accounts/$account/tokens/$($o.id)" -Headers $h; Write-Host '  Slettet det gamle airspace-deploy.' } }
-    $made = $null
-  } catch {
-    throw "Cloudflare svarte med feil da skriptet skulle $step`: $($_.ErrorDetails.Message) $($_.Exception.Message)"
-  } finally { $boot = $null }
-  Write-Host 'Tokenet er laget. Du kan slette airspace-bootstrap i Cloudflare nå.'
-} else { Write-Host 'CLOUDFLARE_DEPLOY_TOKEN finnes, hopper over.' }
+  Write-Host 'CLOUDFLARE_DEPLOY_TOKEN mangler. Fornyeren lager det neste natt. Vil du ha det nå, lag et oppstartstoken i'
+  Write-Host 'Cloudflare (Account API Tokens Edit og Zone Read, utløp 1 dag) og kjør:'
+  Write-Host "  cd D:\git\hofstadnet\token-rotator; git pull; npm.cmd ci; node scripts\tokens.mjs --repo airspace --account $account"
+} else { Write-Host 'CLOUDFLARE_DEPLOY_TOKEN finnes (fornyes av fornyeren).' }
 
 # 4. Nøkkelen til kilden
 if ($Replace -or $have -notcontains 'SOURCE_KEY') {
