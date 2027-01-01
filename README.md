@@ -39,6 +39,17 @@ kontrollkilden ─────────────────────�
   ut av Cloudflare av jobben i [hofstadnet/operations](https://github.com/hofstadnet/operations) (`offsite.json`). Se
   «Gjenoppretting» i [docs/oppsett.md](docs/oppsett.md).
 
+## Publisering og kontroll etterpå
+
+`deploy` i `.github/workflows/ci.yml` publiserer fra `main`. Før publiseringen lagres versjonen som kjører. Etterpå
+kontrolleres det at den nye versjonen kjører (`wrangler deployments status`), og at den første faste kjøringen i den
+nye versjonen går uten unntak og innenfor grensene for CPU og minne (`scripts/watch-version.mjs`, som følger versjonen
+med `wrangler tail` i høyst 6½ minutt og bare skriver antall til loggen). Feiler noe av dette, settes Workeren tilbake
+til versjonen fra før, og jobben blir rød. Databasen endres ikke: skjemaet utvides bare (`ensureSchema`), så den forrige
+versjonen virker mot det. Kan ikke `wrangler tail` startes, eller kommer ingen fast kjøring i tide, gir kontrollen en
+advarsel og setter ikke noe tilbake. Feil i hentingen som kilden står for (svar med feil), fanges i koden og vises på
+statussiden, ikke her.
+
 ## Kom i gang
 
 ```
