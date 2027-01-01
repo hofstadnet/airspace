@@ -6,6 +6,8 @@ name: Build
 #  - deploy: publiserer Workeren hofstadnet-airspace i miljøet «production», bare fra main. Databasen lages her første
 #    gang (navnet fra wrangler.jsonc). Nøkkelen til kilden (SOURCE_KEY) kommer fra miljøet og sendes til wrangler på
 #    stdin. Står repovariabelen DEPLOY_PAUSED til «true», eller mangler CLOUDFLARE_ACCOUNT_ID, publiseres ingenting.
+#    Etter publiseringen: den nye versjonen kjører, og den første faste kjøringen i den går uten feil
+#    (scripts/watch-version.mjs). Ellers går Workeren tilbake til versjonen fra før, og jobben feiler.
 # Bare deploy har hemmeligheter med tilgang til noe. build får lista over kildenavn (SOURCE_TERMS, en repohemmelighet
 # uten tilgang til noe). Miljøet tillater bare main, så ingen branch eller pull request får tokenet.
 
@@ -71,7 +73,7 @@ jobs:
       ${{ vars.DEPLOY_PAUSED != 'true' && vars.CLOUDFLARE_ACCOUNT_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment: production
     concurrency:
       group: deploy
@@ -109,9 +111,23 @@ jobs:
           node -e 'const f="wrangler.jsonc",fs=require("fs");const s=fs.readFileSync(f,"utf8");const t=s.replace("\"database_name\": \"hofstadnet-airspace\" }","\"database_name\": \"hofstadnet-airspace\", \"database_id\": \""+process.argv[1]+"\" }");if(t===s)process.exit(1);fs.writeFileSync(f,t)' "$db"
           echo "Databasen er klar."
 
+      # Versjonen som kjører nå, så kontrollen etter publiseringen kan gå tilbake til den
+      - id: before
+        name: Versjonen før
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          v=$(npx wrangler deployments status --json | sed -n '/^{/,$p' | jq -r '[.versions[] | select(.percentage == 100) | .version_id][0] // empty') || v=""
+          if ! [[ "$v" =~ ^[0-9a-f-]{36}$ ]]; then v=""; echo "::warning::Fant ikke versjonen som kjører nå, så kontrollen kan ikke gå tilbake."; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Kjører nå: ${v:-ukjent}"
+
       # Nøklene (SOURCE_KEY, og NOTAM_KEY_TEST og NOTAM_KEY_PROD for NOTAM) legges inn i samme versjon som koden, fra miljøet hver gang. Den sendes på stdin, aldri som argument
       # eller fil, og skrives aldri til logg. Mangler den, beholder Workeren den den har.
-      - name: Publiser
+      - id: deploy
+        name: Publiser
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -122,3 +138,45 @@ jobs:
           set -o pipefail
           node -e 'const e=process.env,o={};for(const k of ["SOURCE_KEY","NOTAM_KEY_TEST","NOTAM_KEY_PROD"])if(e[k])o[k]=e[k];process.stdout.write(JSON.stringify(o))' \
             | npx wrangler deploy worker-bundle/index.js --no-bundle --secrets-file /dev/stdin
+
+      # Den nye versjonen skal kjøre, ikke den fra før
+      - id: active
+        name: Ny versjon kjører
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          BEFORE: ${{ steps.before.outputs.version }}
+        run: |
+          set -o pipefail
+          v=$(npx wrangler deployments status --json | sed -n '/^{/,$p' | jq -r '[.versions[] | select(.percentage == 100) | .version_id][0] // empty') || v=""
+          echo "Kjører nå: ${v:-ukjent}"
+          [[ "$v" =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::Fant ikke versjonen som kjører etter publiseringen"; exit 1; }
+          if [ -n "$BEFORE" ] && [ "$v" = "$BEFORE" ]; then echo "::error::Den nye versjonen kjører ikke: fortsatt $BEFORE"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      # Workeren har ingen adresse, så kontrollen følger den nye versjonen med wrangler tail til den første faste
+      # kjøringen (NOTAM hvert 5. minutt) er ferdig, høyst 6½ minutt. Feiler en kjøring (unntak, for mye CPU eller
+      # minne), feiler steget. Loggen har bare antall. Kan ikke tail startes, er det en advarsel.
+      - id: watch
+        name: Kjøringene i den nye versjonen
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          VERSION: ${{ steps.active.outputs.version }}
+        run: node scripts/watch-version.mjs --worker hofstadnet-airspace --version "$VERSION" --wait 390
+
+      # Feiler kontrollen, går Workeren tilbake til versjonen fra før, og jobben feiler. Databasen endres ikke:
+      # skjemaet utvides bare (ensureSchema i src/store.js), så den forrige versjonen virker mot det. Nøklene ligger i
+      # versjonen, så den forrige versjonen har nøklene den hadde.
+      - name: Tilbake ved feil
+        if: >-
+          failure() && steps.before.outputs.version != '' && steps.deploy.outcome == 'success' &&
+          (steps.active.outcome == 'failure' || steps.watch.outcome == 'failure')
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          VERSION: ${{ steps.before.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          npx wrangler rollback "$VERSION" --message "Kontrollen etter publisering feilet for ${SHA:0:7}" --yes
+          echo "::error::Kontrollen etter publiseringen feilet. hofstadnet-airspace er satt tilbake til $VERSION."
