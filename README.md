@@ -14,7 +14,8 @@ kontrollkilden ─────────────────────�
 
 - **Status:** etter hver kjøring sendes et sammendrag til den felles statussiden (hofstadnet-status/1 over service
   binding `STATUS`, `src/status.js`): om hentingen gikk, hvor mange land som er ferske, når den sist gikk og neste
-  kjøring. Aldri hvilke land som feiler, kildenavn eller adresser. Den samlede tilstanden er `ok` bare når alle
+  kjøring. Jobbene er merket som hentinger (`fetch`, med navnene Luftrom, NOTAM og Kontroll mot AIP) til «Henter nå» på
+  statussiden. Aldri hvilke land som feiler, kildenavn eller adresser. Den samlede tilstanden er `ok` bare når alle
   kritiske deler er friske: sonene, NOTAM når de vises for sidene (`show`), og AIP-kontrollen når den er satt opp. En av
   dem gammel eller feilet gir `degraded`, ingen soner gir `down` (`overall()` i `src/status.js`).
 - **Hva som sendes ut:** ingenting om brukerne. Hentingen er den samme uansett hvem som bruker tjenesten, og oppslagene fra sidene går over

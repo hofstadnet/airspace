@@ -37,7 +37,7 @@ export async function snapshot(env, now = Date.now()) {
     backup: null,
     size: { db_bytes: null, rows },
     // Detaljene per jobb (valgfritt felt i hofstadnet-status/1): når den sist gikk og lyktes, neste kjøring og antall
-    detail: { jobs: [jobDetail(job, ran, cur, now), ...(nraw?.value?.sync ? [notamDetail(nstate?.value, nlast?.value, now)] : []), ...(aip ? [aip.detail] : [])] },
+    detail: { jobs: [jobDetail(job, ran, cur, now), ...(nraw?.value?.sync ? [notamDetail(nstate?.value, nlast?.value, now)] : []), ...(aip ? [{ ...aip.detail, fetch: true, label: 'Kontroll mot AIP' }] : [])] },
   };
 }
 
@@ -70,6 +70,8 @@ function jobDetail(state, ran, cur, now) {
     id: 'airspace', state, last_at: iso(ran?.at), ok_at: iso(okAt), next_at: nextRun(now), ms: null,
     n: ran ? res.filter((r) => r.ok).length : null, every_h: 1,
     error: failed ? `${failed} land feilet${ran?.left ? `, ${ran.left} venter` : ''}` : null,
+    // «Henter nå» på statussiden: jobben henter data, med et kort navn
+    fetch: true, label: 'Luftrom',
   };
 }
 
@@ -84,7 +86,7 @@ function notamDetail(state, last, now) {
   const iso = (t) => (Number.isFinite(t) ? new Date(t).toISOString() : null);
   const next = new Date(now); next.setUTCSeconds(0, 0); next.setUTCMinutes(next.getUTCMinutes() + 5 - (next.getUTCMinutes() % 5));
   return { id: 'notam', state: notamJob(state, last, now), last_at: iso(last?.at), ok_at: iso(state?.syncAt ?? state?.deltaAt), next_at: next.toISOString(), ms: null,
-    n: Number.isInteger(state?.n) ? state.n : null, every_h: 0.08, error: last && !last.ok ? 'henting feilet' : null };
+    n: Number.isInteger(state?.n) ? state.n : null, every_h: 0.08, error: last && !last.ok ? 'henting feilet' : null, fetch: true, label: 'NOTAM' };
 }
 
 /** Sender sammendraget. Gir { ok } eller { skipped }, og kaster aldri: statussiden skal ikke stoppe hentingen. */
