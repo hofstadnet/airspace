@@ -32,8 +32,8 @@ i D1 og gir det til Flylogg og Været over service binding (RPC `AirspaceApi`).
   kan være ufullstendige.
 - Logger har aldri hvem som spør, posisjoner, adresser eller innhold fra forespørselen. Bare land, antall og status.
 - Endringer i Cloudflare gjøres i `wrangler.jsonc` eller arbeidsflyten, aldri i dashbordet.
-- Personvernet står på den felles personvernsiden (`src/i18n/nb.ts` og `src/i18n/en.ts` i hofstadnet-web). Endres
-  det som lagres eller tjenestene som brukes, lages en pull request der samtidig.
+- Personvernet står i avsnittet Luftrom på personvernsiden til appen (`src/personvern-tekst.js` i hofstadnet/app,
+  ankeret `#luftrom`). Endres det som lagres eller tjenestene som brukes, lages en pull request der samtidig.
 - Arbeidsflyter: actions låst til SHA med versjonen i en kommentar, minst mulig `permissions`, og tokenene bare i
   miljøet `production`.
 - Innstillingene i GitHub (regelsett, påkrevde sjekker, miljøer, variabler) endres i `github.json` i
