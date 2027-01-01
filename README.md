@@ -34,7 +34,7 @@ kontrollkilden ─────────────────────�
 - **Dekningen** står i hvert svar (`coverage`: full, partial, unknown eller none, og `truncated` og `old`). Sidene sier
   «ingen soner» bare ved `full`.
 - **Når tjenesten er nede**, viser sidene det siste de hentet, med tidspunktet (`at`).
-- **Sikkerhetskopi:** hver natt fra kl. 02 UTC skrives oppsettet og det som er hentet fra AIP (`app_kv`) og NOTAM til R2
+- **Sikkerhetskopi:** hver natt fra kl. 02:20 UTC, i en egen kjøring utenom hentingen, skrives oppsettet og det som er hentet fra AIP (`app_kv`) og NOTAM til R2
   (bøtta `airspace-backup`, `src/backup.js`), og sonene én gang i uka. Kopiene beholdes i 35 dager og kopieres kryptert
   ut av Cloudflare av jobben i [hofstadnet/operations](https://github.com/hofstadnet/operations) (`offsite.json`). Se
   «Gjenoppretting» i [docs/oppsett.md](docs/oppsett.md).

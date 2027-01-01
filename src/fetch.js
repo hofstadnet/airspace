@@ -33,15 +33,17 @@ export function checkConfig(cfg) {
 // flere sider enn maxPages, kastes DeferError etter første side, så landet aldri hentes halvt. Sidesekvensen må være
 // komplett: en tom side før den siste, eller et antall sider som endrer seg underveis, er en feil.
 // Med onPage gis sonene videre side for side (og holdes ikke i minnet), ellers samlet i zones.
-export async function fetchCountry(cfg, key, country, { fetcher = fetch, maxPages = PAGE_MAX, onPage = null } = {}) {
+// pageSize gir færre soner per side enn oppsettet (land med store soner, se src/refresh.js), aldri flere.
+export async function fetchCountry(cfg, key, country, { fetcher = fetch, maxPages = PAGE_MAX, onPage = null, pageSize = 0 } = {}) {
   const c = checkConfig(cfg), parse = FORMATS[c.format];
+  const limit = pageSize ? Math.min(Math.max(Math.floor(pageSize), 50), c.pageSize) : c.pageSize;
   let zones = [], skipped = 0, n = 0, first = 0;
   const ids = new Set();
   for (let page = 1; page <= PAGE_MAX; page++) {
     const u = new URL(c.url);
     u.searchParams.set('country', country);
     u.searchParams.set('page', String(page));
-    u.searchParams.set('limit', String(c.pageSize));
+    u.searchParams.set('limit', String(limit));
     const headers = { Accept: 'application/json', 'User-Agent': 'hofstadnet-airspace' };
     if (key && c.auth.header) headers[String(c.auth.header)] = key;
     if (key && c.auth.query) u.searchParams.set(String(c.auth.query), key);

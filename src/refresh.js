@@ -4,6 +4,9 @@
 // halvt. Kontrollen mot den andre kilden gjøres for landene den dekker. En feil i ett land rører ikke det som er
 // lagret for landet, og landet prøves tidligst igjen etter 6 timer. Et svar med mye færre soner enn sist lagres ikke.
 // Svarer ikke kontrollkilden, beholdes landene den dekker i opptil 3 døgn, så sonene bare den har, ikke forsvinner.
+// Forsøket på et land noteres før hentingen (failed, «avbrutt»). Stopper kjøringen underveis (for lite minne med store
+// soner), står merket igjen: landet venter da dobbelt så lenge for hvert forsøk (6 t, 12 t, … høyst 7 d), og hentes
+// med halvparten så mange soner per side. Sidestørrelsen som virket, huskes i app_kv page_size.
 import { checkConfig, fetchCountry, SourceError, DeferError } from './fetch.js';
 import { fetchControl, compare } from './check.js';
 import { getKv, putKv, current, replaceCountry, beginCountry } from './store.js';
@@ -13,6 +16,15 @@ import { aipAreas } from './aipfetch.js';
 export const MAX_AGE = 20 * 3600 * 1000;
 export const MORE_AGE = 7 * 864e5;
 const RETRY = 6 * 3600 * 1000;
+const RETRY_MAX = 7 * 864e5;
+export const CRASHED = 'avbrutt';
+
+/** Hvor lenge et land venter etter en feil: lenger for hvert forsøk som ble avbrutt. */
+export function retryOf(f) {
+  if (!f) return 0;
+  if (f.error !== CRASHED) return RETRY;
+  return Math.min(RETRY * 2 ** Math.max((f.tries || 1) - 1, 0), RETRY_MAX);
+}
 const MIN_SHARE = 0.5;
 // Svarer ikke kontrollkilden, beholdes forrige utgave av landene den dekker (med sonene bare den har) i opptil så lenge
 const CTRL_WAIT = 3 * 864e5;
@@ -20,7 +32,7 @@ const CTRL_WAIT = 3 * 864e5;
 /** Landene som skal hentes nå, i rekkefølge. */
 export function due(c, cur, failed, now, force = false) {
   const age = (k) => (cur[k]?.at ? now - cur[k].at : Infinity);
-  const ok = (k) => !(failed[k] && now - failed[k].at < RETRY);
+  const ok = (k) => !(failed[k] && now - failed[k].at < retryOf(failed[k]));
   const pick = (list, max) => list.filter((k) => (force || age(k) > max) && (force || ok(k))).sort((a, b) => age(b) - age(a));
   return [...pick(c.countries, MAX_AGE), ...pick(c.more, MORE_AGE)];
 }
@@ -40,7 +52,7 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
   for (const c of Object.keys(aipCfg)) {
     if (queue.includes(c) || !(cfg.countries.includes(c) || cfg.more?.includes(c))) continue;
     const st = (await getKv(db, `aip:${c}`))?.value;
-    if (st?.edition && st.complete && (checks[c]?.aip?.edition !== st.edition) && !(failed[c] && now - failed[c].at < RETRY)) queue.unshift(c);
+    if (st?.edition && st.complete && (checks[c]?.aip?.edition !== st.edition) && !(failed[c] && now - failed[c].at < retryOf(failed[c]))) queue.unshift(c);
   }
   if (!queue.length) return { ok: true, fresh: true };
   if (!env.SOURCE_KEY) return { ok: false, error: 'nøkkelen mangler' };
@@ -53,9 +65,15 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
   }
 
   const result = { ok: true, at: now, countries: {}, left: 0 };
+  const sizes = (await getKv(db, 'page_size'))?.value || {};
   let pages = 0;
   for (const c of queue) {
     if (pages >= cfg.pagesPerRun) { result.left++; continue; }
+    // Forrige forsøk ble avbrutt: halvparten så store sider denne gangen
+    const prev = failed[c]?.error === CRASHED ? failed[c] : null;
+    const pageSize = prev ? Math.max(Math.floor((prev.size || cfg.pageSize) / 2), 50) : (sizes[c] || cfg.pageSize);
+    failed[c] = { at: now, error: CRASHED, tries: (prev?.tries || 0) + 1, size: pageSize };
+    await putKv(db, 'failed', failed, now);
     try {
       // Landet første i køen får hele budsjettet, de neste bare det som er igjen
       const maxPages = pages ? cfg.pagesPerRun - pages : Math.max(cfg.pagesPerRun, 25);
@@ -67,16 +85,17 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
         const w = await beginCountry(db, c);
         let got;
         try {
-          got = await fetchCountry(raw, env.SOURCE_KEY, c, { fetcher, maxPages, onPage: (zs) => w.add(zs) });
+          got = await fetchCountry(raw, env.SOURCE_KEY, c, { fetcher, maxPages, pageSize, onPage: (zs) => w.add(zs) });
           if (before0 && got.n < before0 * MIN_SHARE) throw new SourceError(`bare ${got.n} soner (sist ${before0})`);
         } catch (e) { await w.abort(); throw e; }
         pages += got.pages || 1;
         const saved = await w.commit(now);
         delete failed[c];
+        if (pageSize < cfg.pageSize) sizes[c] = pageSize; else delete sizes[c];
         result.countries[c] = { ok: true, n: saved.n, skipped: got.skipped };
         continue;
       }
-      const got = await fetchCountry(raw, env.SOURCE_KEY, c, { fetcher, maxPages });
+      const got = await fetchCountry(raw, env.SOURCE_KEY, c, { fetcher, maxPages, pageSize });
       pages += got.pages || 1;
       const { zones, skipped } = got;
       const before = cur[c]?.n || 0;
@@ -99,10 +118,11 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
       }
       const saved = await replaceCountry(db, c, all, now);
       delete failed[c];
+      if (pageSize < cfg.pageSize) sizes[c] = pageSize; else delete sizes[c];
       result.countries[c] = { ok: true, n: saved.n, skipped };
     } catch (e) {
       pages++;
-      if (e instanceof DeferError) { result.left++; continue; }
+      if (e instanceof DeferError) { if (prev) failed[c] = prev; else delete failed[c]; result.left++; continue; }
       result.ok = false;
       const error = e instanceof SourceError ? e.message : (e?.name || 'Error');
       failed[c] = { at: now, error };
@@ -112,6 +132,7 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
   if (ctrlError) result.control = { ok: false, error: ctrlError };
   await putKv(db, 'check', checks, now);
   await putKv(db, 'failed', failed, now);
+  await putKv(db, 'page_size', sizes, now);
   await putKv(db, 'last', result, now);
   return result;
 }
