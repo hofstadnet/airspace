@@ -12,7 +12,7 @@
 // SOURCE_KEY. Logger har bare land, antall og status, aldri hvem som spør eller hvor.
 
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { ensureSchema } from './store.js';
+import { ensureSchema, getKv } from './store.js';
 import { report } from './status.js';
 import { refresh } from './refresh.js';
 import { aipStep } from './aipfetch.js';
@@ -46,9 +46,12 @@ export default {
             if (!b.skipped) console.log(JSON.stringify({ msg: 'kopi', ok: true }));
           } catch (e) { console.log(JSON.stringify({ msg: 'kopi', ok: false, error: e?.name || 'Error' })); }
         }
+        // Sammendraget sendes ved full henting og ved feil, og én gang til når hentingen går igjen etter en feil, så
+        // statussiden ikke står med feilen til neste time
+        const before = (await getKv(env.AIRSPACE_DB, 'notam_last').catch(() => null))?.value;
         const r = await notamSync(env, { now: event.scheduledTime });
         if (!r.skipped) console.log(JSON.stringify({ msg: 'notam', ok: r.ok, kind: r.kind || null, n: r.n ?? null, error: r.error || null }));
-        if (r.kind === 'full' || r.ok === false) { const s = await report(env, event.scheduledTime); if (!s.skipped && !s.ok) console.log(JSON.stringify({ msg: 'status', ok: false, error: s.error })); }
+        if (r.kind === 'full' || r.ok === false || (before && before.ok === false && r.ok)) { const s = await report(env, event.scheduledTime); if (!s.skipped && !s.ok) console.log(JSON.stringify({ msg: 'status', ok: false, error: s.error })); }
       })());
       return;
     }

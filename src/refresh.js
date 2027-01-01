@@ -54,7 +54,12 @@ export async function refresh(env, { now = Date.now(), fetcher = fetch, force = 
     const st = (await getKv(db, `aip:${c}`))?.value;
     if (st?.edition && st.complete && (checks[c]?.aip?.edition !== st.edition) && !(failed[c] && now - failed[c].at < retryOf(failed[c]))) queue.unshift(c);
   }
-  if (!queue.length) return { ok: true, fresh: true };
+  if (!queue.length) {
+    // Også en kjøring uten noe å hente, er en kjøring: sammendraget til Status (src/status.js) leser når jobben sist gikk
+    const waiting = Object.keys(failed).length;
+    await putKv(db, 'last', { ok: true, at: now, fresh: true, countries: {}, left: 0, ...(waiting ? { waiting } : {}) }, now);
+    return { ok: true, fresh: true };
+  }
   if (!env.SOURCE_KEY) return { ok: false, error: 'nøkkelen mangler' };
 
   const ctrlCfg = (await getKv(db, 'control'))?.value || null;
