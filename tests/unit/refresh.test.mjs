@@ -291,3 +291,14 @@ test('et forsøk som stopper underveis, venter lenger og prøves med mindre side
   assert.deepEqual((await getKv(db, 'failed')).value, {});
   assert.equal((await getKv(db, 'page_size')).value.NO, limit, 'sidestørrelsen som virket, huskes');
 });
+
+test('en kjøring uten noe å hente, noteres som siste kjøring', async () => {
+  const env = await setup();
+  const f = fakeFetch(routes());
+  await refresh(env, { now: 1000, fetcher: f });
+  await refresh(env, { now: 5000, fetcher: f });
+  const last = (await getKv(env.AIRSPACE_DB, 'last')).value;
+  assert.equal(last.at, 5000);
+  assert.equal(last.ok, true);
+  assert.equal(last.fresh, true);
+});
