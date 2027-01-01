@@ -21,7 +21,7 @@ import { sync as notamSync } from './notams.js';
 import { box } from './contract.js';
 import * as api from './api.js';
 import { handle } from './http.js';
-import { runBackup } from './backup.js';
+import { runBackup, backupDue } from './backup.js';
 
 const NOTAM_CRON = '*/5 * * * *'; // samme som i wrangler.jsonc
 
@@ -38,6 +38,14 @@ export default {
     // Hvert 5. minutt: NOTAM (src/notams.js). Ellers: luftrommet hver time.
     if (event.cron === NOTAM_CRON) {
       ctx.waitUntil((async () => {
+        // Sikkerhetskopien (src/backup.js) går før NOTAM i kjøringen kl. :20, så den ikke deler minne og tid med
+        // hentingen av sonene (:40). Én gang i døgnet, fra kl. 02 UTC.
+        if (backupDue(event.scheduledTime)) {
+          try {
+            const b = await runBackup(env, event.scheduledTime);
+            if (!b.skipped) console.log(JSON.stringify({ msg: 'kopi', ok: true }));
+          } catch (e) { console.log(JSON.stringify({ msg: 'kopi', ok: false, error: e?.name || 'Error' })); }
+        }
         const r = await notamSync(env, { now: event.scheduledTime });
         if (!r.skipped) console.log(JSON.stringify({ msg: 'notam', ok: r.ok, kind: r.kind || null, n: r.n ?? null, error: r.error || null }));
         if (r.kind === 'full' || r.ok === false) { const s = await report(env, event.scheduledTime); if (!s.skipped && !s.ok) console.log(JSON.stringify({ msg: 'status', ok: false, error: s.error })); }
@@ -57,11 +65,6 @@ export default {
           const p = await probe(env, { now: event.scheduledTime });
           console.log(JSON.stringify({ msg: 'notam-måling', ok: p.ok, error: p.error || null, asks: (p.asks || []).map((a) => ({ ok: a.ok, n: a.n ?? null })) }));
         }
-        // Sikkerhetskopien (src/backup.js): én gang i døgnet, fra kl. 02 UTC. En feil her stopper ikke sammendraget.
-        try {
-          const b = await runBackup(env, event.scheduledTime);
-          if (!b.skipped) console.log(JSON.stringify({ msg: 'kopi', ok: true }));
-        } catch (e) { console.log(JSON.stringify({ msg: 'kopi', ok: false, error: e?.name || 'Error' })); }
         // Sammendraget til den felles statussiden (src/status.js)
         const s = await report(env, event.scheduledTime);
         if (!s.skipped && !s.ok) console.log(JSON.stringify({ msg: 'status', ok: false, error: s.error }));

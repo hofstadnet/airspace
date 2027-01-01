@@ -265,3 +265,29 @@ test('lagringen tar ikke i bruk en generasjon der like id-er ga færre rader enn
   await assert.rejects(w.commit(1), /1 like soner/);
   assert.equal((await current(db)).NO, undefined);
 });
+
+test('et forsøk som stopper underveis, venter lenger og prøves med mindre sider', async () => {
+  const env = await setup();
+  const db = env.AIRSPACE_DB;
+  // Kjøringen dør midt i hentingen (for lite minne): det som står i failed da, er det som blir stående
+  let during = null;
+  const dies = async () => { during = (await getKv(db, 'failed')).value; throw new Error('drept'); };
+  await refresh(env, { now: 1000, fetcher: dies });
+  await putKv(db, 'failed', during);
+  assert.equal(during.NO.error, 'avbrutt');
+  assert.equal(during.NO.tries, 1);
+  assert.equal((await refresh(env, { now: 1000 + 3600e3, fetcher: fakeFetch(routes()) })).fresh, true, 'ikke med en gang');
+
+  await refresh(env, { now: 1000 + 6.1 * 3600e3, fetcher: dies });
+  await putKv(db, 'failed', during);
+  assert.equal(during.NO.tries, 2);
+  assert.equal((await refresh(env, { now: 1000 + 13 * 3600e3, fetcher: fakeFetch(routes()) })).fresh, true, 'andre gang venter den 12 timer');
+
+  const f = fakeFetch(routes());
+  const r = await refresh(env, { now: 1000 + 19 * 3600e3, fetcher: f });
+  assert.equal(r.countries.NO.ok, true);
+  const limit = Number(new URL(f.calls[0].url).searchParams.get('limit'));
+  assert.ok(limit < 1000 && limit >= 50, `mindre sider (${limit})`);
+  assert.deepEqual((await getKv(db, 'failed')).value, {});
+  assert.equal((await getKv(db, 'page_size')).value.NO, limit, 'sidestørrelsen som virket, huskes');
+});

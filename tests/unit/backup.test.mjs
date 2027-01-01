@@ -93,3 +93,9 @@ test('gjenopprettingen stopper når en del er endret, mangler eller har feil ant
   // Uten sonene: bare oppsettet og NOTAM
   assert.deepEqual(Object.keys(buildRestore(man, read, { skip: ['zones'] }).rows), ['app_kv', 'notams']);
 });
+
+test('kopien tas i kjøringen kl. :20, ikke i hentingen', async () => {
+  const { backupDue } = await import('../../src/backup.js');
+  assert.equal(backupDue(Date.parse('2027-01-01T02:20:00Z')), true);
+  assert.equal(backupDue(Date.parse('2027-01-01T02:40:00Z')), false);
+});

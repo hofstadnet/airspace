@@ -29,7 +29,7 @@ async function gzip(text) {
 }
 
 /** Skriver én tabell i deler, side for side etter rowid, så hele tabellen aldri ligger i minnet. */
-async function dumpTable(db, bucket, base, table) {
+async function dumpTable(db, bucket, base, table, page = PAGE) {
   const parts = [];
   let after = 0, lines = [], size = 0, rows = 0;
   const flush = async () => {
@@ -41,7 +41,7 @@ async function dumpTable(db, bucket, base, table) {
     lines = []; size = 0;
   };
   for (;;) {
-    const { results } = await db.prepare(`SELECT rowid AS _rowid, * FROM ${table} WHERE rowid > ?1 ORDER BY rowid LIMIT ?2`).bind(after, PAGE).all();
+    const { results } = await db.prepare(`SELECT rowid AS _rowid, * FROM ${table} WHERE rowid > ?1 ORDER BY rowid LIMIT ?2`).bind(after, page).all();
     for (const r of results) {
       after = r._rowid;
       delete r._rowid;
@@ -49,7 +49,7 @@ async function dumpTable(db, bucket, base, table) {
       lines.push(line); size += line.length; rows++;
       if (size >= PART_BYTES) await flush();
     }
-    if (results.length < PAGE) break;
+    if (results.length < page) break;
   }
   await flush();
   return { parts, rows };
@@ -76,7 +76,7 @@ export async function backup({ db, bucket, tables, state, now = Date.now(), keep
       const parts = [], rows = {};
       for (const t of names) {
         if (!schema[t]) continue; // tabellen finnes ikke ennå
-        const d = await dumpTable(db, bucket, base, t);
+        const d = await dumpTable(db, bucket, base, t, pick.find((x) => x.name === t).page || PAGE);
         parts.push(...d.parts);
         rows[t] = d.rows;
       }
@@ -116,11 +116,15 @@ export async function prune(bucket, now, keepDays = KEEP_DAYS, last = {}) {
 export const TABLES = [
   { name: 'app_kv', every: 'daily' },
   { name: 'notams', every: 'daily' },
-  { name: 'zones', every: 'weekly' },
+  // Sonene kan være store (opptil ca. 600 kB per rad), så færre rader per spørring
+  { name: 'zones', every: 'weekly', page: 50 },
 ];
 const STATE_KEY = 'backup';
 
 /** Kjøres hver time; tar kopien når dagens mangler (fra kl. 02 UTC, før kopien utenfor Cloudflare kl. 04:17). */
+// Kjøringen av NOTAM-jobben (hvert 5. minutt) som tar kopien: minutt 20 hver time (den hopper over når dagens kopi er tatt)
+export const backupDue = (t) => new Date(t).getUTCMinutes() === 20;
+
 export async function runBackup(env, now = Date.now()) {
   if (!env.BACKUP) return { skipped: 'ingen bøtte' };
   if (new Date(now).getUTCHours() < 2) return { skipped: 'for tidlig' };

@@ -122,7 +122,7 @@ gjelder en side som sier at den er en annen side enn den som ble bedt om (`page`
 lagrede rader enn skrevne (like id-er). Det
 gjelder begge veiene, med og uten kontroll og AIP.
 
-Hentingen kjører hver time. Et land som feiler, prøves igjen tidligst etter 6 timer. Svarer ikke kontrollkilden (`control`), beholdes forrige utgave av landene den dekker i opptil 3 døgn, så sonene som bare finnes der, ikke forsvinner; etter det hentes landet uten kontrollen. Etter at `source` er lagt inn, kan
+Hentingen kjører hver time. Et land som feiler, prøves igjen tidligst etter 6 timer. Forsøket noteres før hentingen (`failed`, «avbrutt»), så en kjøring som stopper underveis (for lite minne med store soner), ikke prøver landet igjen hver time: ventetiden dobles for hvert avbrutte forsøk (høyst 7 døgn), og sidene halveres (høyst ned til 50 soner). Sidestørrelsen som virket, står i `page_size`. Svarer ikke kontrollkilden (`control`), beholdes forrige utgave av landene den dekker i opptil 3 døgn, så sonene som bare finnes der, ikke forsvinner; etter det hentes landet uten kontrollen. Etter at `source` er lagt inn, kan
 den startes med en gang ved å publisere på nytt (Actions → Build → Run workflow) og vente på neste kjøring, eller
 lokalt med `curl "http://localhost:4344/__scheduled"` under `npm run dev`.
 
